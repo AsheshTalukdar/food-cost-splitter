@@ -82,7 +82,7 @@ export function scanNote(o) {
   const s = o.scan;
   if (!s) return "";
   return "Scanned by: " + modelName(s.model) + " (" + s.photos + (s.photos === 1 ? " photo" : " photos") + ")"
-    + (s.failed.length ? ". Tried first, but couldn't read it: " + s.failed.map(modelName).join(", ") : "");
+    + (s.failed.length ? ". Also tried, but couldn't read everything: " + s.failed.map(modelName).join(", ") : "");
 }
 
 // Checks the form. Returns {error} or {order} ready to save.

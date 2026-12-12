@@ -616,11 +616,12 @@ function photoBox(f) {
   const pick = h("input", { id: "photos", type: "file", accept: "image/*", multiple: "", disabled: busy || n >= MAX_PHOTOS });
   pick.addEventListener("change", () => addPhotos([...pick.files]));
   return h("div", { class: "scan" }, h("strong", { text: "Fill in from photos" }),
-    n ? h("div", { class: "photos" }, f.photos.map((p, i) => h("div", { class: "photo" }, h("img", { src: "data:" + p.mime + ";base64," + p.data, alt: "Photo " + (i + 1) }),
+    n ? h("div", { class: "photos" }, f.photos.map((p, i) => h("div", { class: "photo" }, h("img", { src: "data:" + p.mime + ";base64," + p.data, alt: "Photo " + (i + 1) }), n > 1 ? h("span", { class: "nth", text: String(i + 1) }) : null,
       busy ? null : btn("×", "", () => { f.photos.splice(i, 1); renderForm(); }, { "aria-label": "Remove photo " + (i + 1) })))) : null,
     h("div", { class: "actions" },
       n < MAX_PHOTOS && !busy ? h("label", { class: "filepick", for: "photos" }, n ? "Add more photos" : "Choose photos", pick) : null,
       n ? btn(busy ? "Reading…" : "Read " + n + (n > 1 ? " photos" : " photo"), "primary", scan, { disabled: busy }) : null),
+    state.scan.warn ? h("div", { class: "notice err", role: "alert", text: state.scan.warn }) : null,
     h("span", { class: "sub", role: "status", text: state.scan.msg || "Up to " + MAX_PHOTOS + " photos or screenshots of the same order. Google's Gemini reads them, so leave out anything private." }));
 }
 function shrink(file) {
@@ -644,15 +645,16 @@ async function addPhotos(files) {
   for (const file of files.slice(0, room)) { try { f.photos.push(await shrink(file)); } catch (e) { state.scan.msg = e.message; } }
   if (state.form === f) renderForm();
 }
+const photoList = (l) => (l.length > 1 ? "photos " + l.slice(0, -1).join(", ") + " and " + l[l.length - 1] : "photo " + l[0]);
 async function scan() {
   const f = state.form, day = isoDay(new Date()), used = state.profile.scanDay === day ? state.profile.scanCount || 0 : 0;
   if (state.scan.busy || !f.photos.length) return;
   if (used >= READS_PER_DAY) { state.scan.msg = "You've read " + READS_PER_DAY + " orders today, which is the limit. Type the items in."; renderForm(); return; }
   state.scan = { busy: true, msg: "Reading. This can take up to a minute." }; renderForm();
   data.saveScanCount(day, used + 1).catch(console.error);
-  let msg;
+  let msg, warn = "";
   try {
-    const d = await readPhotos(f.photos, askGemini, (was, next) => { if (state.form === f) { state.scan.msg = modelName(was) + " couldn't read it. Trying " + modelName(next) + "."; renderForm(); } });
+    const d = await readPhotos(f.photos, askGemini, (was, next, missed) => { if (state.form === f) { state.scan.msg = modelName(was) + " couldn't read " + (missed.length ? photoList(missed) : "the photos") + ". Trying " + modelName(next) + "."; renderForm(); } });
     f.scan = d.scan;
     f.items = d.items.map((it) => ({ name: it.name, price: String(it.price), people: [] }));
     if (d.place && !f.place) f.place = d.place;
@@ -661,9 +663,10 @@ async function scan() {
     if (d.refund) f.refundAmount = String(d.refund);
     msg = scanNote(f) + ". Found " + d.items.length + (d.items.length > 1 ? " portions" : " portion") + ". Check the prices and date, tap who ordered each, and choose who paid."
       + (d.refund ? " More was paid than the total, so " + tk(d.refund) + " is entered as a refund." : "");
+    if (d.missed.length) warn = "We couldn't read " + photoList(d.missed) + ", so items may be missing. Swap in a clearer photo and read again, or type those items in.";
   } catch (e) { msg = e.message; }
   if (state.form !== f) return;
-  state.scan = { busy: false, msg }; renderForm();
+  state.scan = { busy: false, msg, warn }; renderForm();
 }
 function renderForm(force = true) {
   if (!state.team || !state.orders || state.team.archived) return draw("form");
