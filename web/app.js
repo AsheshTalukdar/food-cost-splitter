@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -99,10 +99,16 @@ const mySeat = () => (state.teams || []).find((t) => t.teamId === state.teamId);
 const myId = () => mySeat()?.memberId || "";
 const amAdmin = () => !!state.team && state.team.admins.includes(state.user.uid);
 const active = () => state.members.filter((m) => m.active).sort((a, b) => a.name.localeCompare(b.name));
-function nameOf(id) {
-  const m = state.members.find((x) => x.id === id);
+const nameOf = (id) => nameIn(state.members, id);
+// For votes and notes, which belong to a Google account.
+function whoIn(members, uid) {
+  const m = members.find((x) => x.uid === uid && x.active) || members.find((x) => x.uid === uid);
+  return m ? nameIn(members, m.id) : "Former member";
+}
+function nameIn(members, id) {
+  const m = members.find((x) => x.id === id);
   if (!m) return "Former member";
-  const same = active().filter((x) => x.name.toLowerCase() === m.name.toLowerCase());
+  const same = members.filter((x) => x.active).sort((a, b) => a.name.localeCompare(b.name)).filter((x) => x.name.toLowerCase() === m.name.toLowerCase());
   return same.length > 1 && m.active ? m.name + " (" + (same.findIndex((x) => x.id === id) + 1) + ")" : m.name;
 }
 
@@ -420,10 +426,14 @@ function joinedTeam({ teamId, memberId }) {
       h("div", { class: "stat" }, h("span", { class: "sub", text: "You're owed" }), h("span", { class: "total num", text: tk(b.owed) }))),
     h("div", { class: "actions" }, btn("Open team", "small primary", () => { if (teamId !== state.teamId) openTeam(teamId); go("home"); }),
       s.team.archived ? null : copyBtn("Copy invite link", url),
+      s.orders.length ? btn("Download as text", "small", () => downloadHistory(s.team, s.members), { disabled: ui.busy.txt }) : null,
       owner ? null : confirmBtn("leave" + teamId, "Leave team", "Tap again to leave", () => run("people", () => data.leave(s.team, memberId), () => { delete state.summaries[teamId]; ui.note = "You left " + teamLabel(teamId) + "."; }), ui.busy.people)));
     if (owner) body.append(h("span", { class: "sub", text: "You own this team. To leave, first make someone else the owner." }));
     else if (ui.confirm === "leave" + teamId && (b.owe || b.owed)) body.append(h("span", { class: "sub", text: "You still have unsettled payments here. They stay in the team's history." }));
     if (s.team.admins.includes(state.user.uid) && !s.team.archived) body.append(manageBox(s, memberId));
+    else body.append(h("div", { class: "block" }, h("strong", { text: "Members (" + s.members.filter((m) => m.active).length + ")" }),
+      h("div", { class: "rows" }, s.members.filter((m) => m.active).sort((a, b) => a.name.localeCompare(b.name)).map((m) =>
+        h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameIn(s.members, m.id) + (m.id === memberId ? " (you)" : "") }), h("small", { text: roleOf(s.team, m) })))))));
   }
   return wrap;
 }
@@ -437,7 +447,7 @@ function manageBox({ team: t, members }, myMember) {
   const make = btn("Make admin", "small primary", () => { const l = [...picked]; picked.clear(); act(() => data.addAdmins(t.id, l), l.length > 1 ? l.length + " people are now admins." : "They're now an admin."); });
   const count = () => { make.disabled = busy || !picked.size; make.textContent = picked.size > 1 ? "Make " + picked.size + " people admins" : "Make admin"; };
   count();
-  return h("div", { class: "block" }, h("strong", { text: "Manage people" }),
+  return h("div", { class: "block" }, h("strong", { text: "Members (" + people.length + ")" }),
     can.length ? [h("span", { class: "sub", text: "Tap one or more members to make them admins." }),
       h("div", { class: "chips", role: "group", "aria-label": "Members to make admins" }, can.map((m) => {
         const b = btn(m.name, "chip", () => { if (picked.has(m.uid)) picked.delete(m.uid); else picked.add(m.uid); b.setAttribute("aria-pressed", String(picked.has(m.uid))); count(); }, { "aria-pressed": String(picked.has(m.uid)) });
@@ -544,11 +554,29 @@ function summaryText(o, r) {
     ...r.shares.map((s) => nameOf(s.id) + " - " + itemsOf(o, s.id) + " - " + tk(s.cost)),
     ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => nameOf(d.from) + " -> " + nameOf(d.to) + " " + tk(d.amount) + (d.mark ? " (paid)" : ""))] : [])].join("\n");
 }
+// Up and down buttons with their counts. Tapping my own choice again takes it back.
+function votes(o) {
+  const c = voteCount(o), mine = o.votes?.[state.user.uid] || 0;
+  const b = (value, sign, n, label) => btn(sign + " " + n, "vote", (e) => { e.preventDefault(); run("vote" + o.id, () => data.vote(state.teamId, o.id, mine === value ? 0 : value)); },
+    { "aria-pressed": String(mine === value), "aria-label": label + ", " + n + (n === 1 ? " vote" : " votes"), title: label, disabled: ui.busy["vote" + o.id] });
+  return h("span", { class: "votes" }, b(1, "▲", c.up, "Order again"), b(-1, "▼", c.down, "Don't order again"));
+}
+function notesBox(o) {
+  const me = state.user.uid, mine = o.notes?.[me]?.text || "", id = "note-" + o.id, key = "note" + o.id;
+  const save = (text) => run(key, () => data.saveNote(state.teamId, o.id, text), () => { delete ui.drafts[id]; });
+  const form = h("form", { class: "grid", novalidate: "" }, h("label", { for: id }, mine ? "Your note" : "Add a note", draft(id, mine, { maxlength: "200", placeholder: "Arrived late, but the kabab was great" })),
+    h("button", { type: "submit", class: "small", style: "align-self:flex-end;min-height:40px", disabled: ui.busy[key], text: mine ? "Update" : "Add" }),
+    mine ? btn("Delete", "small danger", () => save(""), { style: "align-self:flex-end;min-height:40px", disabled: ui.busy[key] }) : null);
+  form.addEventListener("submit", (e) => { e.preventDefault(); const t = $(id).value.trim().slice(0, 200); if (t && t !== mine) save(t); });
+  return h("div", { class: "block" }, h("h3", { text: "Notes" }),
+    notesOf(o).map((n) => h("div", { class: "note" }, h("strong", { text: whoIn(state.members, n.uid) + (n.uid === me ? " (you)" : "") }), h("span", { text: n.text }))), form);
+}
 function orderCard(o) {
   const r = compute(o);
   const ds = debts(o), unpaid = ds.reduce((s, d) => s + (d.mark ? 0 : d.amount), 0);
   const wrap = h("details", { class: "card" }, h("summary", {},
-    h("div", { class: "sum-main" }, h("h3", { text: niceDate(o.date) }), o.place ? h("span", { class: "sub", text: o.place }) : null),
+    h("div", { class: "sum-main" }, h("h3", { text: niceDate(o.date) }), h("span", { class: "place" }, o.place ? h("span", { class: "sub", text: o.place }) : null, votes(o)),
+      h("span", { class: "sub scanned", text: [o.scan ? "Scanned by " + modelName(o.scan.model) : "", notesOf(o).length ? notesOf(o).length + (notesOf(o).length === 1 ? " note" : " notes") : ""].filter(Boolean).join(" · ") })),
     h("div", { class: "sum-end" }, h("span", { class: "num", text: r ? tk(r.final) : "" }), h("span", { class: "pill " + (unpaid ? "unpaid" : "paid"), text: unpaid ? tk(unpaid) + " unpaid" : "Settled" }))));
   const fill = () => {
     if (wrap.children.length > 1 || !r) return;
@@ -560,7 +588,8 @@ function orderCard(o) {
       h("div", { class: "rows" }, r.shares.map((s) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameOf(s.id) }), h("small", { text: itemsOf(o, s.id) })), h("span", { class: "num", text: tk(s.cost) })))),
       bd,
       ds.length ? h("div", { class: "block" }, h("h3", { text: "Who pays whom" }), h("div", { class: "rows" }, ds.map((d) => debtRow(o, d, false)))) : h("p", { class: "empty", text: "Nobody owes anything on this order." }),
-      o.scan ? h("span", { class: "sub", text: scanNote(o) }) : null,
+      notesBox(o),
+      h("span", { class: "sub", text: scanNote(o) || "No photo scan is recorded for this order." }),
       h("div", { class: "actions" }, copyBtn("Copy summary", () => summaryText(o, r)),
         mayEdit ? btn("Edit", "small", () => openForm(o)) : null,
         mayEdit ? confirmBtn("del" + o.id, "Delete", "Tap again to delete", () => run(o.id, () => data.deleteOrder(state.teamId, o.id)), ui.busy[o.id]) : null)));
@@ -570,17 +599,16 @@ function orderCard(o) {
   wrap.addEventListener("toggle", () => { ui.open[o.id] = wrap.open; if (wrap.open) fill(); });
   return wrap;
 }
-function downloadHistory() {
-  const t = state.team;
+function downloadHistory(t, members) {
   run("txt", async () => {
-    const text = toText(t.name, await data.allOrders(t.id), nameOf, niceDate(isoDay(new Date())));
+    const text = toText(t.name, await data.allOrders(t.id), (id) => nameIn(members, id), niceDate(isoDay(new Date())), (uid) => whoIn(members, uid));
     const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })), download: "denapaona-" + (t.name.replace(/[^\w-]+/g, "-") || "team") + "-" + isoDay(new Date()) + ".txt" });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });
 }
 function renderHistory() {
   if (!state.team || !state.orders) return draw("history");
-  draw("history", h("div", { class: "head" }, h("h2", { text: "History" }), state.orders.length ? btn("Download as text", "link", downloadHistory, { disabled: ui.busy.txt }) : null),
+  draw("history", h("h2", { text: "History" }),
     state.orders.length ? state.orders.map(orderCard) : h("p", { class: "empty", text: "No orders saved yet." }),
     state.orders.length >= state.max ? [h("p", { class: "sub", text: "Showing the latest " + state.max + " orders. Balances above cover only these." }),
       btn("Show older orders", "", () => { state.max += PAGE; watchOrders(state.teamId, failed); })] : null);
@@ -656,6 +684,7 @@ async function scan() {
   try {
     const d = await readPhotos(f.photos, askGemini, (was, next, why) => { if (state.form === f) { state.scan.msg = {
       photos: () => modelName(was) + " couldn't read " + photoList(why.missed) + ". Trying ",
+      slow: () => modelName(was) + " is taking a while, so this is also asking ",
       off: () => "The prices " + modelName(was) + " read don't add up to the total. Checking with ",
       none: () => "The photos show no total to check against. Checking with ",
     }[why.kind]?.() ?? modelName(was) + " couldn't read the photos. Trying "; state.scan.msg += modelName(next) + "."; renderForm(); } });
@@ -788,7 +817,7 @@ function renderSite() {
     const check = () => { go.disabled = busy || box.value.trim() !== t.name; };
     box.addEventListener("input", check); check();
     return h("div", { class: "block" }, h("strong", { text: "Delete " + t.name + " forever?" }),
-      h("span", { class: "sub", text: "Every order, payment and member of this team will be erased. Nobody can bring it back. To keep a copy, someone in the team must first use Download as text." }),
+      h("span", { class: "sub", text: "Every order, payment and member of this team will be erased. Nobody can bring it back. To keep a copy, someone in the team must first use Download as text in their profile." }),
       h("label", { for: "del-" + t.id }, "Type the team's name to confirm", box),
       h("div", { class: "actions" }, go, btn("Cancel", "small", () => { ui.open.del = ""; delete ui.drafts["del-" + t.id]; renderSite(); })));
   };

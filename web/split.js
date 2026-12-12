@@ -86,6 +86,13 @@ export function scanNote(o) {
     + (s.failed.length ? ". Also tried: " + s.failed.map(modelName).join(", ") : "");
 }
 
+// Votes are kept as {uid: 1 or -1}, one per person.
+export function voteCount(o) {
+  const v = Object.values(o.votes || {});
+  return { up: v.filter((x) => x === 1).length, down: v.filter((x) => x === -1).length };
+}
+export const notesOf = (o) => Object.entries(o.notes || {}).map(([uid, n]) => ({ uid, ...n })).sort((a, b) => (a.at?.seconds || 0) - (b.at?.seconds || 0));
+
 // Checks the form. Returns {error} or {order} ready to save.
 export function cleanOrder(f) {
   const items = f.items.filter((it) => num(it.price) || it.name.trim());
@@ -113,19 +120,22 @@ export function cleanOrder(f) {
 }
 
 // The whole history as plain text, newest order first.
-export function toText(team, orders, nameOf, savedOn) {
+// `whoOf` turns a Google account id into a name, for votes and notes.
+export function toText(team, orders, nameOf, savedOn, whoOf = nameOf) {
   const tk = (n) => "Tk " + n.toLocaleString("en-US");
   const blocks = orders.map((o) => {
     const r = compute(o);
     if (!r) return "";
-    const ds = debts(o);
+    const ds = debts(o), v = voteCount(o), notes = notesOf(o);
     return [o.date + (o.place ? "  " + o.place : ""),
       "Final bill: " + tk(r.final) + (r.refund ? " (paid " + tk(r.paid) + ", refund " + tk(r.refund) + " to " + nameOf(o.refundTo) + ")" : ""),
       "Paid by: " + o.payments.map((p) => nameOf(p.member) + " " + tk(p.amount)).join(", "),
       ...(o.scan ? [scanNote(o)] : []),
+      ...(v.up + v.down ? ["Votes: " + v.up + " up, " + v.down + " down"] : []),
       "", "Each person's cost:",
       ...r.shares.map((s) => "  " + nameOf(s.id) + ": " + tk(s.cost) + " (" + o.items.filter((it) => it.people.includes(s.id)).map((it) => it.name).join(", ") + ")"),
-      ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => "  " + nameOf(d.from) + " to " + nameOf(d.to) + ": " + tk(d.amount) + ", " + (d.mark ? "paid" + (d.mark.method ? " by " + d.mark.method : "") : "NOT PAID"))] : [])].join("\r\n");
+      ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => "  " + nameOf(d.from) + " to " + nameOf(d.to) + ": " + tk(d.amount) + ", " + (d.mark ? "paid" + (d.mark.method ? " by " + d.mark.method : "") : "NOT PAID"))] : []),
+      ...(notes.length ? ["", "Notes:", ...notes.map((n) => "  " + whoOf(n.uid) + ": " + n.text)] : [])].join("\r\n");
   }).filter(Boolean);
   const line = "\r\n\r\n" + "-".repeat(48) + "\r\n\r\n";
   return "DenaPaona history: " + team + "\r\nSaved on " + savedOn + ", " + blocks.length + (blocks.length === 1 ? " order" : " orders") + line + blocks.join(line) + "\r\n";

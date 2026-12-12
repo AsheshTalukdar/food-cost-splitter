@@ -46,6 +46,21 @@ export default async function ({ as, yes, no, env }) {
   await no("a scan record cannot claim an unknown check", d.sha.addOrder(t, cleanOrder({ ...form, scan: { ...scan, check: "perfect" } }).order));
   await yes("the scanned order is deleted", d.sha.deleteOrder(t, so.id));
 
+  await yes("naw votes an order up", d.naw.vote(t, o.id, 1));
+  await yes("naw changes it to down", d.naw.vote(t, o.id, -1).then(async () => { const v = (await orders("sha")).find((x) => x.id === o.id).votes; await must(v.naw === -1 && Object.keys(v).length === 1, JSON.stringify(v)); }));
+  await yes("sha votes too", d.sha.vote(t, o.id, 1));
+  await no("a vote counts once", d.naw.vote(t, o.id, 5));
+  await no("naw cannot vote for sha", fs.updateDoc(fs.doc(as("naw"), "teams", t, "orders", o.id), { "votes.sha": -1 }));
+  await yes("naw takes the vote back", d.naw.vote(t, o.id, 0));
+  await yes("naw writes a note", d.naw.saveNote(t, o.id, "Too spicy"));
+  await yes("sha writes one too", d.sha.saveNote(t, o.id, "Order again"));
+  await no("naw cannot change sha's note", fs.updateDoc(fs.doc(as("naw"), "teams", t, "orders", o.id), { "notes.sha.text": "x" }));
+  await no("a note has a length limit", d.naw.saveNote(t, o.id, "x".repeat(201)));
+  await yes("an edit keeps votes and notes", d.sha.editOrder(t, o.id, cleanOrder({ ...form, place: "Z" }).order).then(async () => { const x = (await orders("sha")).find((y) => y.id === o.id); await must(x.votes.sha === 1 && x.notes.naw.text === "Too spicy", JSON.stringify(x)); }));
+  await yes("naw deletes the note", d.naw.saveNote(t, o.id, ""));
+  await no("an outsider cannot vote", d.boss.vote(t, o.id, 1));
+  await no("a new order cannot arrive with votes", d.sha.addOrder(t, { ...cleanOrder(form).order, votes: { sha: 1 } }));
+
   await yes("ash adds a name that hasn't joined", d.ash.addPerson(t, "Shafin"));
   const old = (await d.ash.teamMembers(t)).find((m) => m.name === "Shafin");
   await yes("naw claims it", d.naw.claimName(t, old.id));

@@ -4,7 +4,7 @@ import { num } from "./split.js";
 export const MODELS = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 export const MAX_PHOTOS = 5;
 export const READS_PER_DAY = 30;
-const TIMEOUT_MS = 45000;
+const TIMEOUT_MS = 45000, HEAD_START_MS = 20000;
 
 const PROMPT =
   "The images are parts of one food order: receipts or order-details screenshots, in order. They may overlap, so a line that appears in two images because the screenshots overlap is one line. " +
@@ -56,20 +56,37 @@ function unmatched(a, b) {
 // An answer whose prices add up to the receipt's total is used at once. Otherwise one more model reads
 // the photos, and the two answers are compared. The result's `scan` is saved with the order:
 //   check: "total" (adds up), "model" (`by` read the same prices), "differs" (`by` read other prices) or "none"
-export async function readPhotos(photos, ask, onRetry = () => {}) {
-  const failed = [];
-  let found = false, first = null, why = { kind: "error" };
-  const finish = (a, check, by = "") => ({ doubts: [], extra: [], ...a, scan: { model: a.model, photos: photos.length, failed, check, by } });
-  for (let i = 0; i < MODELS.length; i++) {
-    const model = MODELS[i];
-    if (i) onRetry(MODELS[i - 1], model, why);
-    let got = null;
-    try { got = understand(await ask(model, PROMPT, photos, TIMEOUT_MS), photos.length); if (!got) found = true; }
-    catch (e) { console.warn(model + " could not read the photos:", e.message); }
-    if (!got) { failed.push(model); why = { kind: "error" }; continue; }
+// When a model fails the next one starts. When the first is only slow, the next starts beside it after
+// `headStart` and whichever proves itself first is used.
+export async function readPhotos(photos, ask, onRetry = () => {}, headStart = HEAD_START_MS) {
+  const failed = [], running = new Map();
+  let next = 0, found = false, first = null, last = MODELS[0], why = { kind: "error" };
+  const finish = (a, check, by = "") => ({ doubts: [], extra: [], ...a, scan: { model: a.model, photos: photos.length,
+    failed: [...failed, ...running.keys()].filter((m) => m !== a.model && m !== by), check, by } });
+  const launch = () => {
+    const model = MODELS[next++];
+    if (next > 1) onRetry(last, model, why);
+    running.set(model, (async () => {
+      try { return { model, got: understand(await ask(model, PROMPT, photos, TIMEOUT_MS), photos.length), empty: true }; }
+      catch (e) { console.warn(model + " could not read the photos:", e.message); return { model, got: null }; }
+    })());
+  };
+  launch();
+  while (running.size) {
+    let timer, done;
+    const waits = [...running.values()];
+    if (next === 1) waits.push(new Promise((ok) => { timer = setTimeout(ok, headStart); }));
+    done = await Promise.race(waits);
+    clearTimeout(timer);
+    if (!done) { last = MODELS[0]; why = { kind: "slow" }; launch(); continue; }
+    const { model, got } = done;
+    running.delete(model); last = model;
+    // The next model starts when nothing is running, or when all that's left is the slow first one.
+    const carryOn = () => { if (next < MODELS.length && (!running.size || (running.size === 1 && running.has(MODELS[0])))) launch(); };
+    if (!got) { found = found || !!done.empty; failed.push(model); why = { kind: "error" }; carryOn(); continue; }
     got.model = model;
     if (!got.missed.length && got.sum === "ok") { if (first) failed.push(first.model); return finish(got, "total"); }
-    if (!first) { first = got; why = { kind: got.missed.length ? "photos" : got.sum, missed: got.missed }; continue; }
+    if (!first) { first = got; why = { kind: got.missed.length ? "photos" : got.sum, missed: got.missed }; carryOn(); continue; }
 
     // Two answers, and neither proves itself.
     const rank = (a) => a.missed.length * 10 + (a.sum === "ok" ? 0 : 1);
@@ -78,7 +95,7 @@ export async function readPhotos(photos, ask, onRetry = () => {}) {
     const doubts = unmatched(best.items, other.items), extra = unmatched(other.items, best.items);
     if (!doubts.length && !extra.length && best.total === other.total) return finish(best, "model", other.model);
     // One that couldn't see every photo can't judge the other, so ask the next model instead.
-    if (other.missed.length) { failed.push(other.model); first = best; why = { kind: best.sum }; continue; }
+    if (other.missed.length) { failed.push(other.model); first = best; why = { kind: best.sum }; carryOn(); continue; }
     return finish({ ...best, doubts, extra, otherTotal: other.total }, "differs", other.model);
   }
   if (first) return finish(first, "none");

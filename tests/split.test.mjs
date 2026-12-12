@@ -1,6 +1,6 @@
 // The split used by the Firebase page. No install and no network needed.
 import { check, failed } from "./harness.mjs";
-import { compute, debts, balance, cleanOrder, toText } from "../web/split.js";
+import { compute, debts, balance, cleanOrder, toText, voteCount } from "../web/split.js";
 
 console.log("Split (Firebase page)");
 const total = (r) => r.shares.reduce((s, p) => s + p.cost, 0);
@@ -38,4 +38,7 @@ check("the text download lists costs and payments", /2 orders/.test(txt) && /n t
 const scanned = { ...order, scan: { model: "gemini-3.6-flash", photos: 2, failed: ["gemini-4-hydrogen"], check: "model", by: "gemini-3.8-flash" } };
 check("the text download says which model read the photos", toText("L", [scanned], (x) => x, "t").includes("Scanned by: Gemini 3.6 Flash (2 photos). Verified by: Gemini 3.8 Flash. Also tried: Gemini 4 Hydrogen"));
 check("an order typed by hand has no scan line", !toText("L", [order], (x) => x, "t").includes("Scanned") && !("scan" in cleanOrder(form).order));
+const liked = { ...order, votes: { a: 1, b: 1, c: -1 }, notes: { a: { text: "Too spicy", at: { seconds: 1 } } } };
+check("votes are counted", voteCount(liked).up === 2 && voteCount(liked).down === 1 && voteCount(order).up === 0);
+check("the text download has votes and notes", /Votes: 2 up, 1 down/.test(toText("L", [liked], (x) => x, "t")) && /Nawaz: Too spicy/.test(toText("L", [liked], (x) => x, "t", () => "Nawaz")));
 process.exitCode = failed() ? 1 : 0;
