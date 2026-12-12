@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toCsv } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -9,16 +9,18 @@ const METHODS = ["bKash", "Cash", "Bank"];
 const TEAM_KEY = "denapaona-team", INVITE_KEY = "denapaona-invite";
 const PAGE = 200;
 
+const VIEWS = ["profile", "find", "new", "site"];
+const viewFromHash = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
 const blank = () => ({
-  user: null, profile: undefined, isSite: false, teams: null, names: {}, request: null, invite: null, editProfile: false,
-  directory: null, joining: [],
+  user: null, profile: undefined, isSite: false, teams: null, names: {}, request: null, invite: null, summaries: {}, view: viewFromHash(),
+  directory: null, joinBy: {},
   teamId: "", team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null,
   form: null, scan: { busy: false, msg: "" }, site: { teams: [], requests: [] },
 });
 let state = { status: "loading", ...blank() };
 let data = null;
 const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {} };
-let userStops = [], teamStops = [];
+let userStops = [], teamStops = [], joinStops = {};
 
 /* ---------- small helpers ---------- */
 function h(tag, attrs, ...children) {
@@ -107,6 +109,8 @@ const failed = (e) => { ui.message = explain(e); renderNotice(); };
 const stopAll = (list) => { list.forEach((s) => s()); list.length = 0; };
 function start(user) {
   stopAll(teamStops); stopAll(userStops);
+  Object.values(joinStops).forEach((s) => s()); joinStops = {};
+  if (!user && VIEWS.includes(location.hash.slice(1))) history.replaceState(null, "", location.pathname);
   state = { status: user ? "loading" : "out", ...blank(), user };
   ui.drafts = {}; ui.confirm = ""; ui.message = ""; ui.note = "";
   data = user ? makeData(fs, db, user) : null;
@@ -121,8 +125,8 @@ function start(user) {
     if (!yes || state.user !== user) return;
     state.isSite = true;
     userStops.push(
-      data.watchAllTeams((l) => { state.site.teams = l.sort((a, b) => a.name.localeCompare(b.name)); renderSite(); if (!checked) { checked = true; data.listMissing(l).catch(console.error); } }, failed),
-      data.watchRequests((l) => { state.site.requests = l; renderSite(); }, failed));
+      data.watchAllTeams((l) => { state.site.teams = l.sort((a, b) => a.name.localeCompare(b.name)); renderSite(); renderBar(); if (!checked) { checked = true; data.listMissing(l).catch(console.error); } }, failed),
+      data.watchRequests((l) => { state.site.requests = l; renderSite(); renderBar(); }, failed));
     renderAll();
   }, failed);
 }
@@ -146,17 +150,23 @@ function watchMyTeams(user) {
   return () => { clearTimeout(timer); stop(); };
 }
 function settle() {
-  if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) { checkInvite(); if (!state.teams.length) loadDirectory(); } }
+  if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) { checkInvite(); if (!state.teams.length || state.view === "find") loadDirectory(); } }
   renderAll();
 }
 function pickTeam() {
   const want = [state.teamId, store("", TEAM_KEY)].find((id) => state.teams.some((t) => t.teamId === id)) || state.teams[0]?.teamId || "";
   if (want !== state.teamId) openTeam(want);
-  for (const { teamId } of state.teams) if (!state.names[teamId]) data.teamName(teamId).then((n) => { state.names[teamId] = n; renderAccount(); }, () => {});
+  for (const { teamId } of state.teams) if (!state.names[teamId]) data.teamInfo(teamId).then((i) => { state.names[teamId] = i.name; if (i.admin) watchJoining(teamId); renderAccount(); }, () => {});
+}
+// An admin of several teams hears about join requests in all of them, not only the open one.
+function watchJoining(id) {
+  if (joinStops[id]) return;
+  const end = () => { delete joinStops[id]; delete state.joinBy[id]; renderAccount(); };
+  joinStops[id] = data.watchJoinRequests(id, (l) => { state.joinBy[id] = l; renderAccount(); }, end);
 }
 function openTeam(id) {
   stopAll(teamStops);
-  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], joining: [], myClaim: null, form: null });
+  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null, form: null });
   ui.confirm = "";
   if (!id) return;
   store("", TEAM_KEY, id);
@@ -167,8 +177,7 @@ function openTeam(id) {
     data.watchTeam(id, (t) => {
       state.team = t;
       if (t) state.names[id] = t.name;
-      if (t && amAdmin() && !watchingClaims) { watchingClaims = true; teamStops.push(data.watchClaims(id, (c) => { state.claims = c; renderPeople(); }, quiet),
-        data.watchJoinRequests(id, (l) => { state.joining = l; renderAccount(); }, quiet)); }
+      if (t && amAdmin() && !watchingClaims) { watchingClaims = true; teamStops.push(data.watchClaims(id, (c) => { state.claims = c; renderPeople(); }, quiet)); watchJoining(id); }
       renderAll();
     }, quiet),
     data.watchMembers(id, (m) => { state.members = m; syncSeat(); renderAll(); }, quiet),
@@ -179,8 +188,9 @@ let stopOrders = () => {};
 function watchOrders(id, err) {
   stopOrders();
   stopOrders = data.watchOrders(id, state.max, (o) => {
+    delete state.summaries[id];
     state.orders = o.sort((a, b) => (a.date === b.date ? (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) : a.date < b.date ? 1 : -1));
-    renderOpen(); renderForm(false); renderHistory(); renderPeople();
+    renderOpen(); renderForm(false); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
   }, err);
   return () => stopOrders();
 }
@@ -212,7 +222,7 @@ async function checkInvite(auto) {
 async function joinByInvite(i) {
   store("", TEAM_KEY, i.teamId);
   await data.join(i.teamId, i.code, state.profile.nickname, state.profile.bkash || "", state.profile.seats?.[i.teamId]);
-  store("tab", INVITE_KEY, ""); state.invite = null; ui.open.find = false;
+  store("tab", INVITE_KEY, ""); state.invite = null; go("home");
   ui.note = "Welcome to " + i.teamName + ".";
   if (state.teams.some((t) => t.teamId === i.teamId)) openTeam(i.teamId);
 }
@@ -234,18 +244,15 @@ function profileCard() {
     first ? h("p", { class: "sub", text: store("tab", INVITE_KEY) ? "Your teammates will see this name. You'll join the team next." : "Your teammates will see this name. You can change it later in your profile." }) : null,
     h("label", { for: "nick" }, "Nickname shown in orders", draft("nick", state.profile?.nickname || name30(state.user.displayName), {})),
     first ? null : h("label", { for: "bkash" }, "bKash number (optional, your teams can see it)", draft("bkash", state.profile?.bkash || "", { inputmode: "tel", maxlength: "20", placeholder: "01XXXXXXXXX" })),
-    first ? null : h("div", { class: "block" }, h("strong", { text: state.isSite ? "You're the site admin" : "Your user ID" }),
-      h("span", { class: "sub", style: "overflow-wrap:anywhere", text: state.user.uid }),
-      h("div", {}, copyBtn("Copy user ID", state.user.uid))),
-    h("div", { class: "actions" }, h("button", { class: "primary", type: "submit", disabled: ui.busy.profile, text: first ? "Continue" : "Save" }),
-      first ? null : btn("Cancel", "", () => { state.editProfile = false; delete ui.drafts.nick; delete ui.drafts.bkash; renderAccount(); })));
+    h("div", { class: "actions" }, h("button", { class: "primary", type: "submit", disabled: ui.busy.profile, text: first ? "Continue" : "Save" })));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const nick = name30($("nick").value), bkash = $("bkash")?.value.trim() || "";
     if (!nick) { ui.message = "Enter a nickname."; renderNotice(); return; }
     if (bkash && !/^\+?[0-9][0-9 -]{5,18}$/.test(bkash)) { ui.message = "That bKash number doesn't look right. Use digits only."; renderNotice(); return; }
     run("profile", () => data.saveProfile(nick, bkash, state.teams || []), () => {
-      state.editProfile = false; delete ui.drafts.nick; delete ui.drafts.bkash;
+      delete ui.drafts.nick; delete ui.drafts.bkash;
+      if (!first) ui.note = "Profile saved.";
       if (first) { state.profile = { nickname: nick, bkash, ...state.profile }; checkInvite(true); if (!state.teams.length) loadDirectory(); }
     });
   });
@@ -275,7 +282,7 @@ function requestBox() {
     const n = name30($("team-name").value);
     if (!n) { ui.message = "Enter a team name."; renderNotice(); return; }
     run("request", () => (state.isSite ? data.createTeam(n, state.user.uid, state.profile.nickname, false) : data.requestTeam(state.profile.nickname, n)),
-      (id) => { delete ui.drafts["team-name"]; ui.open.newTeam = false; if (id) { store("", TEAM_KEY, id); if (state.teams.some((t) => t.teamId === id)) openTeam(id); } });
+      (id) => { delete ui.drafts["team-name"]; if (id) { store("", TEAM_KEY, id); if (state.teams.some((t) => t.teamId === id)) openTeam(id); go("home"); } });
   });
   return form;
 }
@@ -290,41 +297,110 @@ function findBox() {
             : btn("Ask to join", "small primary", () => act(() => data.askToJoin(t.id, state.profile.nickname)), { disabled: busy }))))));
 }
 function joiningBox() {
-  if (!amAdmin() || !state.joining.length) return null;
+  const joining = state.joinBy[state.teamId] || [];
+  if (!amAdmin() || !joining.length) return null;
   const busy = !!ui.busy.people;
-  return h("div", { class: "card" }, h("h2", { text: "Waiting to join " + state.team.name }), h("div", { class: "rows" }, state.joining.map((r) => h("div", { class: "row" },
+  return h("div", { class: "card" }, h("h2", { text: "Waiting to join " + state.team.name }), h("div", { class: "rows" }, joining.map((r) => h("div", { class: "row" },
     h("div", { class: "who" }, h("strong", { text: r.name }), h("small", { text: "Accept only people you know. They'll see all of this team's orders." })),
     h("div", { class: "end" }, btn("Accept", "small primary", () => run("people", () => data.acceptJoin(state.team, r, state.members)), { disabled: busy }),
       btn("Decline", "small", () => run("people", () => data.dropJoinRequest(state.teamId, r.id)), { disabled: busy }))))));
 }
-function accountBar() {
-  const teams = state.teams;
-  let left = h("strong", { text: teams[0] ? state.names[teams[0].teamId] || "…" : "No team yet" });
-  if (teams.length > 1) {
-    left = h("select", { id: "team-pick", "aria-label": "Team", style: "flex:1 1 160px;max-width:280px" },
-      teams.map((t) => { const o = h("option", { value: t.teamId, text: state.names[t.teamId] || "…" }); o.selected = t.teamId === state.teamId; return o; }));
-    left.addEventListener("change", () => { openTeam(left.value); renderAll(); });
+/* ---------- navigation: the top bar, the sidebar and the pages ---------- */
+function setView(view) {
+  $("menu").close();
+  state.view = view;
+  ui.confirm = ""; ui.message = ""; ui.note = "";
+  delete ui.drafts.nick; delete ui.drafts.bkash;
+  state.summaries = {};
+  if (view === "find" && state.teams) { state.directory = null; loadDirectory(); }
+  renderAll();
+  window.scrollTo(0, 0);
+}
+function go(view) {
+  if (view !== state.view) history.pushState(null, "", view === "home" ? location.pathname : "#" + view);
+  setView(view);
+}
+const teamLabel = (id) => state.names[id] || "…";
+const signedIn = () => state.status === "ready" && !!state.profile;
+function renderBar() {
+  if (!signedIn()) {
+    $("menu").close();
+    return draw("bar", h("div", {}, h("h1", { text: "DenaPaona" }), h("p", { class: "sub", text: "Each person pays for what they ordered, with discounts, fees and refunds shared in proportion." })));
   }
-  const roles = [state.profile.nickname, amAdmin() ? "team admin" : "", state.isSite ? "site admin" : ""].filter(Boolean).join(" · ");
-  return h("div", { style: "display:flex;flex-direction:column;gap:8px" },
-    h("div", { class: "head" }, left, h("span", { class: "sub", text: roles })),
-    h("div", { class: "actions" },
-      btn("Profile", "small", () => { state.editProfile = true; renderAccount(); }),
-      teams.length ? btn("Find a team", "small", () => { ui.open.find = !ui.open.find; if (ui.open.find) { state.directory = null; loadDirectory(); } renderAccount(); }) : null,
-      teams.length ? btn("New team", "small", () => { ui.open.newTeam = !ui.open.newTeam; renderAccount(); }) : null,
-      btn("Sign out", "small", () => run("signout", signOutUser))),
-    !teams.length || ui.open.find ? findBox() : null,
-    !teams.length || ui.open.newTeam || state.request?.status === "pending" ? requestBox() : null);
+  const waiting = (id) => (state.joinBy[id] || []).length, joining = state.teams.reduce((n, t) => n + waiting(t.teamId), 0), asks = state.site.requests.length;
+  draw("bar",
+    h("button", { type: "button", id: "burger", class: "burger", "aria-label": joining + asks ? "Open menu, requests waiting" : "Open menu", "aria-haspopup": "dialog", on: { click: () => $("menu").showModal() } },
+      h("i"), h("i"), h("i"), joining + asks ? h("span", { class: "dot" }) : null),
+    h("h1", { text: "DenaPaona" }),
+    state.teamId ? h("div", { class: "where" }, h("strong", { text: teamLabel(state.teamId) }), h("div", { class: "sub", text: state.profile.nickname + (amAdmin() ? " · team admin" : "") })) : null);
+  const fill = (b, text, count) => { b.append(h("span", { text }), count ? h("span", { class: "count", text: String(count) }) : ""); return b; };
+  const item = (text, view, count) => fill(btn("", "item", () => go(view), { "aria-current": state.view === view ? "page" : null }), text, count);
+  draw("menu-body",
+    h("div", { class: "head" }, h("div", {}, h("strong", { text: state.profile.nickname }), h("div", { class: "sub", style: "overflow-wrap:anywhere", text: state.user.email || "" })),
+      btn("×", "small", () => $("menu").close(), { "aria-label": "Close menu" })),
+    state.teams.length ? h("span", { class: "sub", text: "Your teams" }) : item("Home", "home"),
+    state.teams.map((t) => fill(btn("", "item", () => { if (t.teamId !== state.teamId) openTeam(t.teamId); go("home"); },
+      { "aria-current": state.view === "home" && t.teamId === state.teamId ? "page" : null }), teamLabel(t.teamId), waiting(t.teamId))),
+    h("hr"), item("Profile", "profile"), item("Find a team", "find"), item("New team", "new"),
+    state.isSite ? item("Site admin", "site", asks) : null,
+    h("hr"), btn("Sign out", "item", () => run("signout", signOutUser)));
+}
+const backBtn = () => btn("← Back" + (state.teamId ? " to " + teamLabel(state.teamId) : ""), "", () => go("home"), { style: "align-self:flex-start" });
+
+/* ---------- profile page ---------- */
+async function loadSummary(id) {
+  if (ui.busy["sum" + id]) return;
+  ui.busy["sum" + id] = true;
+  try { state.summaries[id] = await data.teamSummary(id, PAGE); } catch (e) { state.summaries[id] = { error: explain(e) }; }
+  delete ui.busy["sum" + id];
+  if (state.view === "profile") renderAccount();
+}
+function joinedTeam({ teamId, memberId }) {
+  const live = teamId === state.teamId && state.team && state.orders;
+  const s = live ? { team: state.team, orders: state.orders } : state.summaries[teamId];
+  const body = h("div", { class: "body" });
+  const wrap = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: teamLabel(teamId) })), body);
+  wrap.open = !!ui.open["p" + teamId];
+  wrap.addEventListener("toggle", () => {
+    ui.open["p" + teamId] = wrap.open;
+    if (wrap.open && !s) loadSummary(teamId);
+  });
+  if (!s) body.append(h("p", { class: "empty", text: "Loading…" }));
+  else if (s.error) body.append(h("p", { class: "empty", text: s.error }), btn("Try again", "small", () => { delete state.summaries[teamId]; renderAccount(); loadSummary(teamId); }));
+  else {
+    const b = balance(s.orders, memberId), url = location.origin + "/#join=" + s.team.invite, last = s.team.admins.length === 1 && s.team.admins[0] === state.user.uid;
+    body.append(h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("span", { class: "sub", text: "You owe" }), h("span", { class: "total num", text: tk(b.owe) })),
+      h("div", { class: "stat" }, h("span", { class: "sub", text: "You're owed" }), h("span", { class: "total num", text: tk(b.owed) }))),
+    h("div", { class: "actions" }, btn("Open team", "small primary", () => { if (teamId !== state.teamId) openTeam(teamId); go("home"); }),
+      s.team.archived ? null : copyBtn("Copy invite link", url),
+      last ? null : confirmBtn("leave" + teamId, "Leave team", "Tap again to leave", () => run("people", () => data.leave(s.team, memberId), () => { delete state.summaries[teamId]; ui.note = "You left " + teamLabel(teamId) + "."; }), ui.busy.people)));
+    if (last) body.append(h("span", { class: "sub", text: "You're the only team admin. Make someone else an admin before you leave." }));
+    else if (ui.confirm === "leave" + teamId && (b.owe || b.owed)) body.append(h("span", { class: "sub", text: "You still have unsettled payments here. They stay in the team's history." }));
+  }
+  return wrap;
+}
+function profilePage() {
+  return [backBtn(), profileCard(),
+    h("div", { class: "card" }, h("h2", { text: "Teams you've joined" }), state.teams.length ? state.teams.map(joinedTeam) : h("p", { class: "empty", text: "You're not in a team yet." })),
+    h("div", { class: "card" }, h("h2", { text: "Account" }), h("span", { class: "sub", style: "overflow-wrap:anywhere", text: "Signed in with Google as " + (state.user.email || state.user.displayName) + (state.isSite ? ". You're the site admin." : ".") }),
+      h("div", { class: "actions" }, copyBtn("Copy user ID", state.user.uid), btn("Sign out", "small", () => run("signout", signOutUser))))];
 }
 function renderAccount() {
-  document.body.classList.toggle("ready", state.status === "ready" && !!state.team);
+  const home = state.view === "home";
+  $("cols").hidden = !home;
+  document.body.classList.toggle("ready", signedIn() && !!state.team && home);
+  renderBar();
   if (state.status === "loading") return draw("account");
   if (state.status === "out") return draw("account", signInCard());
   if (!state.profile) return draw("account", profileCard(), h("div", { class: "actions", style: "margin-top:12px" }, btn("Use another account", "small", () => run("signout", signOutUser))));
-  const box = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
-  if (state.invite) box.append(inviteCard());
-  box.append(state.editProfile ? profileCard() : accountBar(), ...[joiningBox()].filter(Boolean));
-  draw("account", box);
+  const page = home ? [state.invite && inviteCard(), !state.teams.length && findBox(), (!state.teams.length || state.request?.status === "pending") && requestBox(), joiningBox()]
+    : state.view === "profile" ? profilePage()
+    : state.view === "find" ? [backBtn(), findBox()]
+    : state.view === "new" ? [backBtn(), requestBox()]
+    : [backBtn(), !state.isSite && h("p", { class: "empty", text: "Only the site admin can open this page." })];
+  const shown = page.filter(Boolean);
+  draw("account", shown.length ? h("div", home && state.team ? { style: "display:flex;flex-direction:column;gap:12px" } : { class: "page" }, shown) : null);
 }
 function renderNotice() {
   draw("notice",
@@ -419,9 +495,17 @@ function orderCard(o) {
   wrap.addEventListener("toggle", () => { ui.open[o.id] = wrap.open; if (wrap.open) fill(); });
   return wrap;
 }
+function downloadHistory() {
+  const t = state.team;
+  run("txt", async () => {
+    const text = toText(t.name, await data.allOrders(t.id), nameOf, niceDate(isoDay(new Date())));
+    const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })), download: "denapaona-" + (t.name.replace(/[^\w-]+/g, "-") || "team") + "-" + isoDay(new Date()) + ".txt" });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+}
 function renderHistory() {
   if (!state.team || !state.orders) return draw("history");
-  draw("history", h("h2", { text: "History" }),
+  draw("history", h("div", { class: "head" }, h("h2", { text: "History" }), state.orders.length ? btn("Download as text", "link", downloadHistory, { disabled: ui.busy.txt }) : null),
     state.orders.length ? state.orders.map(orderCard) : h("p", { class: "empty", text: "No orders saved yet." }),
     state.orders.length >= state.max ? [h("p", { class: "sub", text: "Showing the latest " + state.max + " orders. Balances above cover only these." }),
       btn("Show older orders", "", () => { state.max += PAGE; watchOrders(state.teamId, failed); })] : null);
@@ -579,31 +663,27 @@ function renderPeople() {
       h("small", { text: [isAdmin ? "Team admin" : m.uid ? "Member" : "Not joined yet", m.bkash ? "bKash " + m.bkash : ""].filter(Boolean).join(" · ") })), end);
   })));
   if (admin && !t.archived) {
-    const form = h("form", { class: "grid", novalidate: "" }, h("label", { for: "person-new" }, "Add someone who hasn't joined", draft("person-new", "", { placeholder: "Name" })), h("button", { type: "submit", style: "align-self:flex-end", disabled: busy, text: "Add" }));
+    const form = h("form", { class: "grid", novalidate: "" }, h("label", { for: "person-new" }, "Name", draft("person-new", "", { placeholder: "Name" })), h("button", { type: "submit", style: "align-self:flex-end", disabled: busy, text: "Add" }));
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const n = name30($("person-new").value);
       if (!n || active().some((m) => m.name.toLowerCase() === n.toLowerCase())) { ui.message = n ? "That name is already in the team." : "Enter a name."; renderNotice(); return; }
       act(() => data.addPerson(t.id, n), () => { delete ui.drafts["person-new"]; });
     });
-    card.append(form);
+    const more = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: "Add someone without an account" })),
+      h("div", { class: "body" }, h("span", { class: "sub", text: "For a colleague who eats with you but hasn't signed in. You can put them on orders now. When they join, they tap \"This is me\" next to their name to take over their orders." }), form));
+    more.open = !!ui.open.addPerson;
+    more.addEventListener("toggle", () => { ui.open.addPerson = more.open; });
+    card.append(more);
   }
-  const lastAdmin = admin && t.admins.length === 1;
-  card.append(h("div", { class: "actions" },
-    btn("Download history", "small", () => run("csv", async () => {
-      const a = h("a", { href: URL.createObjectURL(new Blob([toCsv(await data.allOrders(t.id), nameOf)], { type: "text/csv" })), download: "denapaona-" + t.name.replace(/[^\w-]+/g, "-") + "-" + isoDay(new Date()) + ".csv" });
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    }), { disabled: ui.busy.csv }),
-    lastAdmin ? null : confirmBtn("leave", "Leave team", "Tap again to leave", () => act(() => data.leave(t, me)), busy)));
-  if (lastAdmin) card.append(h("span", { class: "sub", text: "You're the only team admin. Make someone else an admin before you leave." }));
   draw("people", card);
 }
 
 /* ---------- site admin ---------- */
 function renderSite() {
-  if (!state.isSite || state.status !== "ready" || !state.profile) return draw("site");
+  if (!state.isSite || state.view !== "site" || state.status !== "ready" || !state.profile) return draw("site");
   const busy = !!ui.busy.site, act = (work) => run("site", work), { requests, teams } = state.site;
-  draw("site", h("div", { class: "card" }, h("h2", { text: "Site admin" }),
+  draw("site", h("div", { class: "page" }, h("div", { class: "card" }, h("h2", { text: "Site admin" }),
     h("p", { class: "sub", text: "Only you see this. You can see every team's name, but not its orders unless you're in it." }),
     h("h3", { text: "Team requests (" + requests.length + ")" }),
     requests.length ? requests.map((r) => h("div", { class: "block" }, h("strong", { text: r.teamName }), h("span", { class: "sub", text: "Asked by " + r.name }),
@@ -611,7 +691,7 @@ function renderSite() {
       : h("p", { class: "empty", text: "No requests waiting." }),
     h("h3", { text: "Teams (" + teams.length + ")" }),
     teams.length ? h("div", { class: "rows" }, teams.map((t) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name }), h("small", { text: t.archived ? "Archived" : "Active" })),
-      t.archived ? btn("Restore", "small", () => act(() => data.setArchived(t, false)), { disabled: busy }) : confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => act(() => data.setArchived(t, true)), busy)))) : h("p", { class: "empty", text: "No teams yet." })));
+      t.archived ? btn("Restore", "small", () => act(() => data.setArchived(t, false)), { disabled: busy }) : confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => act(() => data.setArchived(t, true)), busy)))) : h("p", { class: "empty", text: "No teams yet." }))));
 }
 
 function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); renderSite(); }
@@ -625,6 +705,8 @@ function readHash() {
   if (state.status === "ready" && state.profile) checkInvite(); else renderAll();
 }
 window.addEventListener("hashchange", readHash);
+window.addEventListener("popstate", () => setView(viewFromHash()));
+$("menu").addEventListener("click", (e) => { if (e.target === $("menu")) $("menu").close(); });
 readHash();
 renderAll();
 onUser(start);

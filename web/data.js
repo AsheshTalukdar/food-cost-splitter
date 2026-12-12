@@ -27,8 +27,13 @@ export function makeData(fs, db, user) {
     watchRequests: (cb, err) => onSnapshot(query(collection(db, "teamRequests"), where("status", "==", "pending")), (s) => cb(rows(s)), err),
 
     isSiteAdmin: async () => (await getDoc(at("siteAdmins", uid))).exists(),
-    teamName: async (t) => (await getDoc(at("teams", t))).data()?.name || "Team",
+    teamInfo: async (t) => { const d = (await getDoc(at("teams", t))).data() || {}; return { name: d.name || "Team", admin: (d.admins || []).includes(uid) }; },
     teamMembers: async (t) => rows(await getDocs(collection(db, "teams", t, "members"))),
+    // For the profile page: one team's details and recent orders, read once.
+    async teamSummary(t, max) {
+      const [team, orders] = await Promise.all([getDoc(at("teams", t)), getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc"), limit(max)))]);
+      return { team: { id: t, ...team.data() }, orders: rows(orders) };
+    },
     allOrders: async (t) => rows(await getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc")))),
 
     /* ---------- profile ---------- */

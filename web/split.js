@@ -101,24 +101,20 @@ export function cleanOrder(f) {
   return { order: { ...order, final: r.final, transfers: r.transfers } };
 }
 
-// One spreadsheet row per person per order.
-export function toCsv(orders, nameOf) {
-  const cell = (v) => {
-    let s = String(v);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // stops a spreadsheet running an item name as a formula
-    return '"' + s.replace(/"/g, '""') + '"';
-  };
-  const rows = [["Date", "Restaurant", "Final bill", "Person", "Items", "Cost", "Paid", "Owes", "Status"]];
-  for (const o of orders) {
+// The whole history as plain text, newest order first.
+export function toText(team, orders, nameOf, savedOn) {
+  const tk = (n) => "Tk " + n.toLocaleString("en-US");
+  const blocks = orders.map((o) => {
     const r = compute(o);
-    if (!r) continue;
+    if (!r) return "";
     const ds = debts(o);
-    for (const b of r.balances) {
-      const mine = ds.filter((d) => d.from === b.id);
-      rows.push([o.date, o.place, r.final, nameOf(b.id), o.items.filter((it) => it.people.includes(b.id)).map((it) => it.name).join(", "), b.cost, b.paid,
-        mine.map((d) => nameOf(d.to) + " " + d.amount).join(", "),
-        mine.map((d) => (d.mark ? "Paid" + (d.mark.method ? " by " + d.mark.method : "") : "Unpaid")).join(", ")]);
-    }
-  }
-  return "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+    return [o.date + (o.place ? "  " + o.place : ""),
+      "Final bill: " + tk(r.final) + (r.refund ? " (paid " + tk(r.paid) + ", refund " + tk(r.refund) + " to " + nameOf(o.refundTo) + ")" : ""),
+      "Paid by: " + o.payments.map((p) => nameOf(p.member) + " " + tk(p.amount)).join(", "),
+      "", "Each person's cost:",
+      ...r.shares.map((s) => "  " + nameOf(s.id) + ": " + tk(s.cost) + " (" + o.items.filter((it) => it.people.includes(s.id)).map((it) => it.name).join(", ") + ")"),
+      ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => "  " + nameOf(d.from) + " to " + nameOf(d.to) + ": " + tk(d.amount) + ", " + (d.mark ? "paid" + (d.mark.method ? " by " + d.mark.method : "") : "NOT PAID"))] : [])].join("\r\n");
+  }).filter(Boolean);
+  const line = "\r\n\r\n" + "-".repeat(48) + "\r\n\r\n";
+  return "DenaPaona history: " + team + "\r\nSaved on " + savedOn + ", " + blocks.length + (blocks.length === 1 ? " order" : " orders") + line + blocks.join(line) + "\r\n";
 }

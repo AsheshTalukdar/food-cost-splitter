@@ -110,6 +110,27 @@ section:empty,#notice:empty{display:none}
 #history{display:flex;flex-direction:column;gap:12px}
 .cols{display:flex;flex-direction:column;gap:18px}
 .block>button.danger{align-self:flex-start}
+[hidden]{display:none!important}
+.card>label,.block>label,.body>label{flex:0 0 auto}
+#bar{display:flex;align-items:center;gap:12px}
+#bar .where{margin-left:auto;text-align:right;min-width:0;flex:1 1 0}
+#bar .where>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:480px){#bar h1{font-size:22px}}
+.burger{position:relative;width:44px;height:44px;padding:0;display:grid;place-content:center;gap:5px;flex:0 0 auto}
+.burger i{display:block;width:20px;height:2px;border-radius:2px;background:var(--ink)}
+.dot{position:absolute;top:-4px;right:-4px;width:12px;height:12px;border-radius:999px;background:var(--bad);border:2px solid var(--bg)}
+#menu{position:fixed;inset:0 auto 0 0;margin:0;width:min(300px,86vw);height:100%;max-height:none;border:0;border-right:1px solid var(--line);padding:16px;background:var(--surface);color:var(--ink);overflow-y:auto}
+#menu[open]{animation:slide .18s ease-out}
+#menu::backdrop{background:rgba(10,14,22,.45)}
+@keyframes slide{from{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){#menu[open]{animation:none}}
+#menu-body{display:flex;flex-direction:column;gap:4px;min-height:100%}
+#menu-body hr{width:100%;border:0;border-top:1px solid var(--line);margin:8px 0}
+#menu-body .head{margin-bottom:8px;align-items:center;flex-wrap:nowrap}
+.item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border-color:transparent;background:none;min-height:44px;overflow-wrap:anywhere}
+.item[aria-current]{background:var(--accent-soft);font-weight:600}
+.count{background:var(--bad);color:var(--surface);border-radius:999px;font-size:12px;font-weight:600;min-width:20px;text-align:center;padding:1px 6px}
+.page{display:flex;flex-direction:column;gap:16px;max-width:640px;width:100%;margin:0 auto}
 @media (max-width:480px){
   .row .end:has(.method){flex:1 1 100%;flex-wrap:nowrap;gap:6px}
   .row .end:has(.method) .num{margin-right:auto}
@@ -123,13 +144,11 @@ section:empty,#notice:empty{display:none}
 </head>
 <body>
 <main>
-  <header>
-    <h1>DenaPaona</h1>
-    <p class="sub">Each person pays for what they ordered, with discounts, fees and refunds shared in proportion.</p>
-  </header>
-  <section id="account"></section>
+  <header id="bar"><h1>DenaPaona</h1></header>
   <div id="notice"></div>
-  <div class="cols">
+  <section id="account"></section>
+  <section id="site"></section>
+  <div class="cols" id="cols">
     <div class="col">
       <section id="open"></section>
       <section id="form"></section>
@@ -137,11 +156,11 @@ section:empty,#notice:empty{display:none}
     </div>
     <div class="col">
       <section id="people"></section>
-      <section id="site"></section>
     </div>
   </div>
   <noscript>DenaPaona needs JavaScript.</noscript>
 </main>
+<dialog id="menu" aria-label="Menu"><nav id="menu-body"></nav></dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

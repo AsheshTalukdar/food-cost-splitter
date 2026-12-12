@@ -18,6 +18,7 @@ The app is moving from Netlify to Firebase project `denapaona-app-0` on the free
 - The page must recalculate transfers with `compute()` when it shows an order, because rules can't check the arithmetic.
 - Either the person who owes or the person owed can mark a payment. Methods: bKash (default), Cash, Bank, or none.
 - Three ways into a team: the invite link (joins right away, and any member can share it), asking to join from the team list (a team admin accepts), or requesting a new team (the site admin approves). `directory/{teamId}` holds only the team's name, because any signed-in person can read it.
+- Navigation is a sidebar (`<dialog id="menu">`) that is closed by default. Pages are `state.view`: `home` (the open team), `profile`, `find`, `new` and `site`, kept in the address as `#profile` and so on, so the browser's back button works. Orders and history appear only on the team page.
 - The first sign-in asks only for a nickname. The bKash number is set later in the profile.
 - A site admin is a `siteAdmins/{uid}` document added by hand in the Firebase console.
 - Photo reading will use Firebase AI Logic (Gemini Developer API) in this order: `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
