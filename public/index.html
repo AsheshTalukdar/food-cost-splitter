@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office Food Split</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one narrow ledger column. Open debts first, then the order form, then history by date. */
+:root{
+  --bg:#f3f5f9; --surface:#ffffff; --ink:#18212f; --muted:#5d6878; --line:#d9dfe8;
+  --accent:#3346c9; --accent-ink:#ffffff; --accent-soft:#e6e9fb;
+  --good:#17794a; --good-bg:#e2f4ea; --warn:#8a5200; --warn-bg:#fcefd2; --bad:#b3261e;
+  --display:"Bricolage Grotesque",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
+    --accent:#8f9cff; --accent-ink:#10142b; --accent-soft:#262d52;
+    --good:#6fd6a0; --good-bg:#173526; --warn:#f1bd62; --warn-bg:#3a2c10; --bad:#ff8a80;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
+  --accent:#8f9cff; --accent-ink:#10142b; --accent-soft:#262d52;
+  --good:#6fd6a0; --good-bg:#173526; --warn:#f1bd62; --warn-bg:#3a2c10; --bad:#ff8a80;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45}
+main{max-width:640px;margin:0 auto;padding:20px 16px 56px;display:flex;flex-direction:column;gap:18px}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;line-height:1.15}
+h1{font-size:28px;font-weight:700}
+h2{font-size:19px;font-weight:600}
+h3{font-size:16px;font-weight:600}
+p{margin:0}
+.sub{color:var(--muted);font-size:14px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.notice{border-radius:10px;padding:10px 12px;font-size:14px;background:var(--warn-bg);color:var(--warn)}
+.notice.err{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.rows .row:first-child{border-top:0}
+.row .who{display:flex;flex-direction:column;min-width:0;flex:1 1 150px}
+.row .who small{color:var(--muted);font-size:13px}
+.row .end{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.arrow{color:var(--muted);padding:0 2px}
+.pill{font-size:12px;font-weight:600;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.pill.paid{background:var(--good-bg);color:var(--good)}
+.pill.unpaid{background:var(--warn-bg);color:var(--warn)}
+button{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 12px;min-height:40px}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.small{padding:5px 10px;min-height:34px;font-size:14px}
+button.danger{color:var(--bad)}
+button.link{border:0;background:none;color:var(--accent);padding:4px 2px;min-height:0;font-size:14px}
+button:disabled{opacity:.55;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px;flex:1 1 130px;min-width:0}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:40px;width:100%;min-width:0}
+.grid{display:flex;gap:10px;flex-wrap:wrap}
+.block{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border-radius:999px;padding:5px 12px;min-height:34px;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
+.price{flex:0 1 110px}
+.preview{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:14px;display:flex;flex-direction:column;gap:4px}
+.preview .line{display:flex;justify-content:space-between;gap:10px}
+.total{font-family:var(--display);font-size:22px;font-weight:700}
+.empty{color:var(--muted);font-size:14px}
+.tag{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 11px;font-size:14px}
+.tag button{border:0;background:none;min-height:28px;padding:0 7px;color:var(--muted)}
+.tag button.me{color:var(--accent);font-size:13px}
+.tag small{color:var(--muted);font-size:12px}
+details.card{padding:0;gap:0}
+details.card > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px;border-radius:12px}
+details.card > summary::-webkit-details-marker{display:none}
+details.card > summary::before{content:"";flex:0 0 auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);margin:0 4px 0 2px}
+details.card[open] > summary::before{transform:rotate(45deg)}
+details.card > summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+details.card .sum-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+details.card .sum-end{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+details.card .body{padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+details.card.inner{background:transparent;border-radius:10px}
+details.card.inner > summary{padding:10px 12px}
+details.card.inner .body{padding:0 12px 12px;gap:8px}
+.scan{border:1px dashed var(--accent);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Office Food Split</h1>
+    <p class="sub">Each person pays for what they ordered, with discounts, fees and refunds shared in proportion.</p>
+  </header>
+  <section id="auth"></section>
+  <div id="notice"></div>
+  <section id="open"></section>
+  <section id="form"></section>
+  <section id="history"></section>
+  <section id="people"></section>
+  <section id="site"></section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

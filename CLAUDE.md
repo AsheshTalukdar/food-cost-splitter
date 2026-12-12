@@ -1,0 +1,68 @@
+# Office Food Split
+
+A bill splitter for daily office food orders, deployed on Netlify. Each person pays for what they ordered, and discounts, fees and refunds are shared in proportion. Receipt photos are read by the Gemini API. See README.md for setup and the user-facing behaviour.
+
+## Layout
+
+- `public/index.html`: page shell and all CSS. Light and dark themes come from the tokens in `:root`.
+- `public/app.js`: the whole client, plain JavaScript with no build step and no framework. It renders with a small `h(tag, attrs, ...children)` helper and one `state` object. Each section has a `renderX()` function, and `renderAll()` redraws everything.
+- `netlify/functions/api.mjs`: the whole server, a single Netlify Function routed at `/api/*`.
+- `tests/`: Node tests that need no npm install, no network and no Netlify account.
+- `claude-artifact-version/index.html`: the separate, older version that runs as a Claude artifact page on claude.ai. It shares no data with the Netlify site. Leave it alone unless asked.
+
+## Commands
+
+- Run tests: `node tests/run.mjs` (or `npm test`). Run them after every change to `api.mjs` or `app.js`.
+- Local server: `npm install`, then `npx netlify-cli dev`. Environment variables go in a local `.env` file, which is git-ignored.
+- Deploy: the live site is updated by dragging the whole project folder onto the site's Deploys page in Netlify. `npx netlify-cli deploy --prod` also works.
+
+## The split (keep it identical on client and server)
+
+`compute()` exists in both `app.js` (live preview) and `api.mjs` (what gets saved). Change both together.
+
+1. Final bill = total paid minus refund.
+2. A shared item's price is divided equally among the people tapped on it.
+3. Each person's cost = their share of menu prices ÷ all menu prices × final bill, rounded down. The leftover taka go to the largest fractions, so the costs add up to the final bill exactly.
+4. Balances (paid minus cost minus refund received) are settled greedily, largest debtor to largest creditor, which keeps the number of transfers small.
+
+Check against the 16 Nov order in `tests/scan.test.mjs`: final bill Tk 1,206, with Nawaz 272, Shafin 238, Ahsan 150 and Ashesh 67, all paying Shamms.
+
+## Data (Netlify Blobs, store `food-split`, strong consistency)
+
+- `users`: `[{id, ver, keyHash}]`. One per person, shared across teams. Changing `ver` signs that user out everywhere. `keyHash` is the HMAC of their personal sign-in link.
+- `teams`: `[{id, name, invite, members:[{id, userId, name, admin}]}]`. A member with an empty `userId` was added by name and hasn't joined yet.
+- `site`: `{adminUserId, createLinks:[{code, createdAt}], fails, lockUntil}`.
+- `orders-<teamId>`: that team's orders. Orders store member names, not ids.
+- `scan-counts`: per-user receipt reads for the current UTC day.
+- `people`, `team`, `orders`: the old single-team layout. `loadAll()` moves them into the layout above the first time it runs. Keep that migration working.
+
+Every write reloads and saves a whole document, so two saves in the same second can overwrite each other. That is a known, accepted limit.
+
+## Auth and roles
+
+- A session token is `base64url(JSON {id, v, exp}) + "." + HMAC`, keyed with `SESSION_SECRET`. The client keeps it in localStorage under `food-split-token`, and the selected team under `food-split-team`.
+- Site admin: signs in with the `ADMIN_PIN` env value. Makes single-use create-team links, sees every team's name and members (never their orders unless they are a member), deletes teams, and makes sign-in links for anyone.
+- Team admin: whoever used the create-team link, plus anyone promoted. Resets the invite link, adds names, removes members, and promotes others.
+- Member: sees their team's debts and history, adds orders, reads photos, shares the invite link, and can leave.
+- The invite link lets anyone join, or sign back in as an existing non-admin member by tapping their name. Team admins can't be picked there. They use their personal sign-in link instead.
+- Only the person owed the money can mark a payment paid. Only the order's creator or a team admin can edit or delete an order. The last team admin can't leave.
+- The server enforces every rule. The client only hides controls, so never rely on the client for permissions.
+
+## Receipt reading
+
+- `POST /api/scan` with `{mime, data, try}`. `try` selects the model: `GEMINI_MODEL` first, then `GEMINI_FALLBACK_MODELS` in order, five at most.
+- Each attempt is a separate request, aborted after `SCAN_TIMEOUT_MS` (default 8000) to stay inside Netlify's function time limit. The page retries with the next model when the response has `retry` and `more` set.
+- Only the first attempt for a photo counts toward the 30-a-day limit.
+- The request asks for JSON and minimal thinking, then falls back to simpler settings when a model rejects them with a 400.
+- Quantity lines such as "2x Tk 340" are split into one row per portion on the client.
+
+## Environment variables
+
+`GEMINI_API_KEY`, `SESSION_SECRET` (never change it once live), `ADMIN_PIN`, and the optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` and `SCAN_TIMEOUT_MS`. Never commit their values.
+
+## Conventions
+
+- Plain ES modules and Node built-ins only. The server's one dependency is `@netlify/blobs`.
+- Server errors are `throw new HttpError(status, message)`. The message is shown to people as is, so write it as a plain sentence that says what to do.
+- Money is whole taka, as integers. Dates are `YYYY-MM-DD` strings.
+- Set user-provided text with `textContent` (the `text` attribute in `h()`), never `innerHTML`.

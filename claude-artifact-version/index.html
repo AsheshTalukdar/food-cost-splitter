@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office Food Split</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one narrow ledger column. Open debts first, then the order form, then history by date. */
+:root{
+  --bg:#f3f5f9; --surface:#ffffff; --ink:#18212f; --muted:#5d6878; --line:#d9dfe8;
+  --accent:#3346c9; --accent-ink:#ffffff; --accent-soft:#e6e9fb;
+  --good:#17794a; --good-bg:#e2f4ea; --warn:#8a5200; --warn-bg:#fcefd2; --bad:#b3261e;
+  --display:"Bricolage Grotesque",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
+    --accent:#8f9cff; --accent-ink:#10142b; --accent-soft:#262d52;
+    --good:#6fd6a0; --good-bg:#173526; --warn:#f1bd62; --warn-bg:#3a2c10; --bad:#ff8a80;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
+  --accent:#8f9cff; --accent-ink:#10142b; --accent-soft:#262d52;
+  --good:#6fd6a0; --good-bg:#173526; --warn:#f1bd62; --warn-bg:#3a2c10; --bad:#ff8a80;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45}
+main{max-width:640px;margin:0 auto;padding:20px 16px 56px;display:flex;flex-direction:column;gap:18px}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;line-height:1.15}
+h1{font-size:28px;font-weight:700}
+h2{font-size:19px;font-weight:600}
+h3{font-size:16px;font-weight:600}
+p{margin:0}
+.sub{color:var(--muted);font-size:14px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.notice{border-radius:10px;padding:10px 12px;font-size:14px;background:var(--warn-bg);color:var(--warn)}
+.notice.err{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.rows .row:first-child{border-top:0}
+.row .who{display:flex;flex-direction:column;min-width:0;flex:1 1 150px}
+.row .who small{color:var(--muted);font-size:13px}
+.row .end{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.arrow{color:var(--muted);padding:0 2px}
+.pill{font-size:12px;font-weight:600;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.pill.paid{background:var(--good-bg);color:var(--good)}
+.pill.unpaid{background:var(--warn-bg);color:var(--warn)}
+button{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 12px;min-height:40px}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.small{padding:5px 10px;min-height:34px;font-size:14px}
+button.danger{color:var(--bad)}
+button.link{border:0;background:none;color:var(--accent);padding:4px 2px;min-height:0;font-size:14px}
+button:disabled{opacity:.55;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px;flex:1 1 130px;min-width:0}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:40px;width:100%;min-width:0}
+.grid{display:flex;gap:10px;flex-wrap:wrap}
+.block{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border-radius:999px;padding:5px 12px;min-height:34px;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
+.price{flex:0 1 110px}
+.preview{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:14px;display:flex;flex-direction:column;gap:4px}
+.preview .line{display:flex;justify-content:space-between;gap:10px}
+.total{font-family:var(--display);font-size:22px;font-weight:700}
+.empty{color:var(--muted);font-size:14px}
+.tag{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 11px;font-size:14px}
+.tag button{border:0;background:none;min-height:28px;padding:0 7px;color:var(--muted)}
+.tag button.me{color:var(--accent);font-size:13px}
+.tag small{color:var(--muted);font-size:12px}
+details.card{padding:0;gap:0}
+details.card > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px;border-radius:12px}
+details.card > summary::-webkit-details-marker{display:none}
+details.card > summary::before{content:"";flex:0 0 auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);margin:0 4px 0 2px}
+details.card[open] > summary::before{transform:rotate(45deg)}
+details.card > summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+details.card .sum-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+details.card .sum-end{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+details.card .body{padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+details.card.inner{background:transparent;border-radius:10px}
+details.card.inner > summary{padding:10px 12px}
+details.card.inner .body{padding:0 12px 12px;gap:8px}
+.scan{border:1px dashed var(--accent);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Office Food Split</h1>
+    <p class="sub">Each person pays for what they ordered, with discounts, fees and refunds shared in proportion.</p>
+  </header>
+  <div id="notice"></div>
+  <section id="open"></section>
+  <section id="form"></section>
+  <section id="history"></section>
+  <section id="people"></section>
+</main>
+<script>
+(function(){
+"use strict";
+
+var state = { db:null, status:"loading", slow:false, canWrite:false, people:[], orders:[], form:null, busy:{}, confirmDelete:null, message:"",
+  accounts:{}, uid:null, isOwner:false, openOrders:{}, openBreak:{}, sample:null, imageTypes:null, scan:{busy:false, msg:""} };
+function canMark(t){
+  if (!state.canWrite) return false;
+  var linked = state.accounts[t.to];
+  return linked ? linked === state.uid : true;
+}
+var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function h(tag, attrs){
+  var el = document.createElement(tag), k;
+  attrs = attrs || {};
+  for (k in attrs){
+    if (k === "text") el.textContent = attrs[k];
+    else if (k === "on") { for (var ev in attrs.on) el.addEventListener(ev, attrs.on[ev]); }
+    else if (k === "disabled") { if (attrs[k]) el.disabled = true; }
+    else if (attrs[k] !== null && attrs[k] !== undefined) el.setAttribute(k, attrs[k]);
+  }
+  for (var i = 2; i < arguments.length; i++){
+    var c = arguments[i];
+    if (c === null || c === undefined || c === false) continue;
+    el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return el;
+}
+function clear(el){ while (el.firstChild) el.removeChild(el.firstChild); }
+function tk(n){ return "Tk " + Math.round(n).toLocaleString("en-US"); }
+function num(v){ var n = Math.round(parseFloat(v)); return isFinite(n) && n > 0 ? n : 0; }
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function today(){ var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); }
+function niceDate(s){
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  return m ? (parseInt(m[3],10) + " " + MONTHS[parseInt(m[2],10)-1] + " " + m[1]) : (s || "No date");
+}
+
+/* The split. Returns null when the inputs cannot be split yet. */
+function compute(o){
+  var raw = {}, order = [], itemsTotal = 0, paid = 0, i, j;
+  (o.items || []).forEach(function(it){
+    var p = num(it.price), ppl = it.people || [];
+    if (!p || !ppl.length) return;
+    itemsTotal += p;
+    ppl.forEach(function(n){ if (!(n in raw)){ raw[n] = 0; order.push(n); } raw[n] += p / ppl.length; });
+  });
+  (o.payments || []).forEach(function(p){ if (p.name) paid += num(p.amount); });
+  var refund = num(o.refundAmount);
+  var final = paid - refund;
+  if (!itemsTotal || paid <= 0 || final < 0) return null;
+
+  var parts = order.map(function(n, idx){
+    var exact = raw[n] / itemsTotal * final;
+    return { name:n, idx:idx, menu:raw[n], exact:exact, cost:Math.floor(exact), frac:exact - Math.floor(exact) };
+  });
+  var left = final - parts.reduce(function(s,p){ return s + p.cost; }, 0);
+  parts.slice().sort(function(a,b){ return b.frac - a.frac || a.idx - b.idx; })
+       .slice(0, left).forEach(function(p){ p.cost += 1; });
+
+  var bal = {}, names = order.slice();
+  function touch(n){ if (!(n in bal)){ bal[n] = 0; if (names.indexOf(n) < 0) names.push(n); } }
+  parts.forEach(function(p){ touch(p.name); bal[p.name] -= p.cost; });
+  (o.payments || []).forEach(function(p){ if (p.name && num(p.amount)){ touch(p.name); bal[p.name] += num(p.amount); } });
+  if (refund && o.refundTo){ touch(o.refundTo); bal[o.refundTo] -= refund; }
+
+  var debt = [], cred = [];
+  names.forEach(function(n){ if (bal[n] < 0) debt.push({name:n, amt:-bal[n]}); else if (bal[n] > 0) cred.push({name:n, amt:bal[n]}); });
+  debt.sort(function(a,b){ return b.amt - a.amt; });
+  cred.sort(function(a,b){ return b.amt - a.amt; });
+  var transfers = [];
+  i = 0; j = 0;
+  while (i < debt.length && j < cred.length){
+    var a = Math.min(debt[i].amt, cred[j].amt);
+    if (a > 0) transfers.push({ from:debt[i].name, to:cred[j].name, amount:a, paid:false, paidAt:0 });
+    debt[i].amt -= a; cred[j].amt -= a;
+    if (!debt[i].amt) i++;
+    if (!cred[j].amt) j++;
+  }
+  var paidBy = {}, costOf = {};
+  (o.payments || []).forEach(function(p){ if (p.name && num(p.amount)) paidBy[p.name] = (paidBy[p.name] || 0) + num(p.amount); });
+  parts.forEach(function(p){ costOf[p.name] = p.cost; });
+  return { itemsTotal:itemsTotal, paid:paid, refund:refund, final:final,
+           shares:parts.map(function(p){ return {name:p.name, cost:p.cost, menu:p.menu, exact:p.exact}; }),
+           balances:names.map(function(n){ return {name:n, paid:paidBy[n] || 0, refund:(refund && o.refundTo === n) ? refund : 0, cost:costOf[n] || 0, bal:bal[n]}; }),
+           transfers:transfers };
+}
+function d2(n){ return Math.abs(n - Math.round(n)) < 0.005 ? Math.round(n).toLocaleString("en-US") : n.toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function breakdown(o, r){
+  function line(a, b, cls){ return h("div", {class:"line" + (cls ? " " + cls : "")}, h("span", {text:a}), h("span", {class:"num", text:b})); }
+  var pct = r.final / r.itemsTotal * 100, pctText = pct.toFixed(1) + "%";
+  var box = h("div", {class:"body"});
+  var bill = h("div", {class:"preview"},
+    h("strong", {text:"1. The bill"}),
+    line("Menu prices of all items", tk(r.itemsTotal)),
+    line("Amount paid", tk(r.paid)));
+  if (r.refund) bill.appendChild(line("Refund" + (o.refundTo ? " to " + o.refundTo : ""), "- " + tk(r.refund)));
+  bill.appendChild(line("Final bill", tk(r.final)));
+  bill.appendChild(h("span", {class:"sub", text:"Final bill ÷ menu prices = " + d2(r.final) + " ÷ " + d2(r.itemsTotal) + " = " + pctText + ". Everyone pays " + pctText + " of the menu price of what they ordered. This shares discounts, fees and refunds in proportion."}));
+  box.appendChild(bill);
+
+  var each = h("div", {class:"preview"}, h("strong", {text:"2. Each person's cost"}));
+  r.shares.forEach(function(s){
+    each.appendChild(h("strong", {text:s.name}));
+    (o.items || []).forEach(function(it){
+      var ppl = it.people || [];
+      if (ppl.indexOf(s.name) < 0 || !num(it.price)) return;
+      each.appendChild(line((it.name || "Item") + (ppl.length > 1 ? " (" + d2(num(it.price)) + " ÷ " + ppl.length + " people)" : ""), d2(num(it.price) / ppl.length)));
+    });
+    each.appendChild(line(d2(s.menu) + " × " + pctText + " = " + s.exact.toFixed(2), tk(s.cost)));
+  });
+  each.appendChild(h("span", {class:"sub", text:"Costs are rounded to whole taka so they add up to the final bill exactly."}));
+  box.appendChild(each);
+
+  var settle = h("div", {class:"preview"}, h("strong", {text:"3. Who owes what"}));
+  r.balances.forEach(function(b){
+    var parts = ["cost " + tk(b.cost), "paid " + tk(b.paid)];
+    if (b.refund) parts.push("got refund " + tk(b.refund));
+    var res = b.bal < 0 ? "owes " + tk(-b.bal) : (b.bal > 0 ? "gets back " + tk(b.bal) : "settled");
+    settle.appendChild(line(b.name + ": " + parts.join(", "), res));
+  });
+  box.appendChild(settle);
+  return box;
+}
+function itemsOf(o, name){
+  return (o.items || []).filter(function(it){ return (it.people || []).indexOf(name) >= 0; })
+    .map(function(it){ return it.name || "Item"; }).join(", ");
+}
+
+/* ---------- rendering ---------- */
+function renderNotice(){
+  var el = document.getElementById("notice"); clear(el);
+  var msg = "";
+  if (state.status === "signedout") msg = "Sign in to Claude to see the saved orders. If you are signed in, ask the page owner to invite you.";
+  else if (state.status === "loading" && state.slow) msg = "The saved orders can't be reached yet. Still trying.";
+  else if (state.status === "loading") msg = "Loading saved orders…";
+  else if (state.status === "error") msg = "The saved orders stopped loading. Close and reopen the page to try again.";
+  else if (state.slow) msg = "This list may be out of date. Still reconnecting.";
+  if (msg) el.appendChild(h("div", {class:"notice", role:"status", text:msg}));
+  if (state.message) el.appendChild(h("div", {class:"notice err", role:"alert", text:state.message}));
+}
+
+function transferRow(o, t, idx, showDate){
+  var key = o.id + ":" + idx;
+  var end = h("div", {class:"end"},
+    h("span", {class:"num", text:tk(t.amount)}),
+    h("span", {class:"pill " + (t.paid ? "paid" : "unpaid"), text:t.paid ? "Paid" : "Unpaid"}));
+  if (canMark(t)){
+    end.appendChild(h("button", {class:"small" + (t.paid ? "" : " primary"), type:"button", disabled:!!state.busy[o.id],
+      text:t.paid ? "Undo" : "Mark paid", on:{click:function(){ setPaid(o, idx, !t.paid); }}}));
+  }
+  var sub = showDate ? niceDate(o.date) + (o.place ? " · " + o.place : "")
+                     : (t.paid && t.paidAt ? "Paid " + niceDate(new Date(t.paidAt).toISOString().slice(0,10)) : "");
+  return h("div", {class:"row", "data-key":key},
+    h("div", {class:"who"},
+      h("span", {}, h("strong", {text:t.from}), h("span", {class:"arrow", text:"pays"}), h("strong", {text:t.to})),
+      sub ? h("small", {text:sub}) : null),
+    end);
+}
+
+function renderOpen(){
+  var el = document.getElementById("open"); clear(el);
+  if (state.status === "signedout") return;
+  var rows = h("div", {class:"rows"}), total = 0, count = 0;
+  state.orders.forEach(function(o){
+    (o.transfers || []).forEach(function(t, idx){
+      if (t.paid) return;
+      total += t.amount; count++;
+      rows.appendChild(transferRow(o, t, idx, true));
+    });
+  });
+  var card = h("div", {class:"card"},
+    h("div", {class:"head"}, h("h2", {text:"Still to pay"}),
+      h("span", {class:"total num", text:tk(total)})));
+  if (count) card.appendChild(rows);
+  else card.appendChild(h("p", {class:"empty", text:state.status === "ready" ? "Everything is settled." : "Nothing to show yet."}));
+  el.appendChild(card);
+}
+
+function orderCard(o){
+  var r = compute(o);
+  var unpaid = (o.transfers || []).reduce(function(s, t){ return s + (t.paid ? 0 : t.amount); }, 0);
+  var card = h("div", {class:"body"});
+  var wrap = h("details", {class:"card"},
+    h("summary", {},
+      h("div", {class:"sum-main"}, h("h3", {text:niceDate(o.date)}), o.place ? h("span", {class:"sub", text:o.place}) : null),
+      h("div", {class:"sum-end"},
+        h("span", {class:"num", text:r ? tk(r.final) : ""}),
+        h("span", {class:"pill " + (unpaid ? "unpaid" : "paid"), text:unpaid ? tk(unpaid) + " unpaid" : "Settled"}))),
+    card);
+  if (state.openOrders[o.id]) wrap.open = true;
+  wrap.addEventListener("toggle", function(){ if (wrap.open) state.openOrders[o.id] = true; else delete state.openOrders[o.id]; });
+  if (r){
+    var shares = h("div", {class:"rows"});
+    r.shares.forEach(function(s){
+      shares.appendChild(h("div", {class:"row"},
+        h("div", {class:"who"}, h("strong", {text:s.name}), h("small", {text:itemsOf(o, s.name)})),
+        h("span", {class:"num", text:tk(s.cost)})));
+    });
+    card.appendChild(shares);
+    var note = "Paid " + tk(r.paid) + (r.refund ? ", refund " + tk(r.refund) + (o.refundTo ? " to " + o.refundTo : "") : "") + ". Menu prices " + tk(r.itemsTotal) + ".";
+    card.appendChild(h("p", {class:"sub", text:note}));
+    var bd = h("details", {class:"card inner"}, h("summary", {}, h("h3", {text:"Breakdown"})), breakdown(o, r));
+    if (state.openBreak[o.id]) bd.open = true;
+    bd.addEventListener("toggle", function(e){ e.stopPropagation(); if (bd.open) state.openBreak[o.id] = true; else delete state.openBreak[o.id]; });
+    card.appendChild(bd);
+  }
+  var ts = o.transfers || [];
+  if (ts.length){
+    var list = h("div", {class:"rows"});
+    ts.forEach(function(t, idx){ list.appendChild(transferRow(o, t, idx, false)); });
+    card.appendChild(h("div", {class:"block"}, h("h3", {text:"Who pays whom"}), list));
+  } else {
+    card.appendChild(h("p", {class:"empty", text:"Nobody owes anything on this order."}));
+  }
+  var actions = h("div", {class:"actions"});
+  var copyBtn = h("button", {class:"small", type:"button", text:"Copy summary"});
+  copyBtn.addEventListener("click", function(){ copySummary(o, copyBtn); });
+  actions.appendChild(copyBtn);
+  if (state.canWrite){
+    actions.appendChild(h("button", {class:"small", type:"button", text:"Edit", on:{click:function(){ openForm(o); }}}));
+    var confirming = state.confirmDelete === o.id;
+    actions.appendChild(h("button", {class:"small danger", type:"button", disabled:!!state.busy[o.id],
+      text:confirming ? "Tap again to delete" : "Delete",
+      on:{click:function(){ if (confirming) removeOrder(o); else { state.confirmDelete = o.id; renderHistory(); } }}}));
+    if (confirming) actions.appendChild(h("button", {class:"small", type:"button", text:"Keep",
+      on:{click:function(){ state.confirmDelete = null; renderHistory(); }}}));
+  }
+  card.appendChild(actions);
+  return wrap;
+}
+
+function renderHistory(){
+  var el = document.getElementById("history"); clear(el);
+  if (state.status === "signedout") return;
+  el.style.display = "flex"; el.style.flexDirection = "column"; el.style.gap = "12px";
+  el.appendChild(h("h2", {text:"History"}));
+  if (!state.orders.length){
+    el.appendChild(h("p", {class:"empty", text:state.status === "ready" ? "No orders saved yet." : "Waiting for saved orders."}));
+    return;
+  }
+  state.orders.forEach(function(o){ el.appendChild(orderCard(o)); });
+}
+
+function renderPeople(){
+  var el = document.getElementById("people"); clear(el);
+  if (!state.canWrite || state.status !== "ready") return;
+  var tags = h("div", {class:"chips"});
+  function link(name, uid){
+    var acc = {}, k;
+    for (k in state.accounts) if (k !== name && state.accounts[k] !== uid) acc[k] = state.accounts[k];
+    if (uid) acc[name] = uid;
+    savePeople(state.people, acc);
+  }
+  state.people.forEach(function(n){
+    var linked = state.accounts[n], mine = linked && linked === state.uid;
+    var tag = h("span", {class:"tag"}, h("span", {text:n}));
+    if (mine) tag.appendChild(h("small", {text:"you"}));
+    else if (linked) tag.appendChild(h("small", {text:"linked"}));
+    if (state.uid && !linked) tag.appendChild(h("button", {class:"me", type:"button", text:"This is me", on:{click:function(){ link(n, state.uid); }}}));
+    if (linked && (mine || state.isOwner)) tag.appendChild(h("button", {class:"me", type:"button", text:"Unlink", on:{click:function(){ link(n, null); }}}));
+    tag.appendChild(h("button", {type:"button", "aria-label":"Remove " + n, text:"✕", on:{click:function(){
+      var acc = {}, k;
+      for (k in state.accounts) if (k !== n) acc[k] = state.accounts[k];
+      savePeople(state.people.filter(function(x){ return x !== n; }), acc); }}}));
+    tags.appendChild(tag);
+  });
+  var input = h("input", {id:"person-new", type:"text", maxlength:"30", placeholder:"Name", autocomplete:"off"});
+  function add(){
+    var v = input.value.trim();
+    if (!v || state.people.indexOf(v) >= 0) return;
+    savePeople(state.people.concat([v]), state.accounts);
+  }
+  input.addEventListener("keydown", function(e){ if (e.key === "Enter"){ e.preventDefault(); add(); } });
+  el.appendChild(h("div", {class:"card"},
+    h("h2", {text:"People"}),
+    state.people.length ? tags : h("p", {class:"empty", text:"Add the people who order together."}),
+    h("p", {class:"sub", text:"Tap This is me on your own name. Once a name is linked, only that person can mark money owed to them as paid."}),
+    h("div", {class:"grid"}, h("label", {for:"person-new"}, "Add a person", input),
+      h("button", {type:"button", style:"align-self:flex-end", text:"Add", on:{click:add}}))));
+}
+
+/* ---------- order form ---------- */
+function openForm(o){
+  state.message = "";
+  if (o){
+    state.form = { id:o.id, createdAt:o.createdAt || Date.now(), date:o.date || today(), place:o.place || "",
+      items:clone(o.items || []).map(function(it){ return {name:it.name || "", price:String(it.price || ""), people:it.people || []}; }),
+      payments:clone(o.payments || []).map(function(p){ return {name:p.name || "", amount:String(p.amount || "")}; }),
+      refundAmount:o.refundAmount ? String(o.refundAmount) : "", refundTo:o.refundTo || "", error:"" };
+  } else {
+    state.form = { id:null, createdAt:0, date:today(), place:"", items:[{name:"", price:"", people:[]}],
+      payments:[{name:"", amount:""}], refundAmount:"", refundTo:"", error:"" };
+  }
+  if (!state.form.items.length) state.form.items.push({name:"", price:"", people:[]});
+  if (!state.form.payments.length) state.form.payments.push({name:"", amount:""});
+  renderForm(); renderNotice();
+  document.getElementById("form").scrollIntoView({block:"start"});
+}
+
+function personSelect(id, value, onChange, emptyLabel){
+  var sel = h("select", {id:id});
+  sel.appendChild(h("option", {value:"", text:emptyLabel}));
+  var names = state.people.slice();
+  if (value && names.indexOf(value) < 0) names.push(value);
+  names.forEach(function(n){ var op = h("option", {value:n, text:n}); if (n === value) op.selected = true; sel.appendChild(op); });
+  sel.addEventListener("change", function(){ onChange(sel.value); renderPreview(); });
+  return sel;
+}
+
+function renderPreview(){
+  var box = document.getElementById("preview"); if (!box) return;
+  clear(box);
+  var f = state.form, r = compute(f);
+  if (!r){ box.appendChild(h("span", {class:"empty", text:"Add item prices, who ordered, and who paid to see the split."})); return; }
+  box.appendChild(h("div", {class:"line"}, h("strong", {text:"Final bill"}), h("strong", {class:"num", text:tk(r.final)})));
+  r.shares.forEach(function(s){ box.appendChild(h("div", {class:"line"}, h("span", {text:s.name}), h("span", {class:"num", text:tk(s.cost)}))); });
+  r.transfers.forEach(function(t){ box.appendChild(h("div", {class:"line"}, h("span", {class:"sub", text:t.from + " pays " + t.to}), h("span", {class:"num sub", text:tk(t.amount)}))); });
+}
+
+function renderForm(){
+  var el = document.getElementById("form"); clear(el);
+  if (state.status === "signedout") return;
+  var f = state.form;
+  if (!f){
+    if (state.canWrite && state.status === "ready")
+      el.appendChild(h("button", {class:"primary", type:"button", style:"width:100%", text:"Add today's order", on:{click:function(){ openForm(null); }}}));
+    else if (state.status === "ready")
+      el.appendChild(h("p", {class:"sub", text:"You can view this page. Only the owner and editors add orders and mark payments."}));
+    return;
+  }
+  function bind(input, obj, key){ input.addEventListener("input", function(){ obj[key] = input.value; renderPreview(); }); return input; }
+
+  var itemsBox = h("div", {style:"display:flex;flex-direction:column;gap:8px"});
+  f.items.forEach(function(it, i){
+    var chips = h("div", {class:"chips", role:"group", "aria-label":"Who ordered item " + (i+1)});
+    var names = state.people.slice();
+    it.people.forEach(function(n){ if (names.indexOf(n) < 0) names.push(n); });
+    names.forEach(function(n){
+      var b = h("button", {class:"chip", type:"button", "aria-pressed":it.people.indexOf(n) >= 0 ? "true" : "false", text:n});
+      b.addEventListener("click", function(){
+        var at = it.people.indexOf(n);
+        if (at >= 0) it.people.splice(at, 1); else it.people.push(n);
+        b.setAttribute("aria-pressed", at >= 0 ? "false" : "true");
+        renderPreview();
+      });
+      chips.appendChild(b);
+    });
+    var nameIn = bind(h("input", {id:"item-name-" + i, type:"text", maxlength:"60", placeholder:"Jhura Tandoori", value:it.name}), it, "name");
+    var priceIn = bind(h("input", {id:"item-price-" + i, type:"number", inputmode:"numeric", min:"0", step:"1", placeholder:"800", value:it.price}), it, "price");
+    itemsBox.appendChild(h("div", {class:"block"},
+      h("div", {class:"grid"},
+        h("label", {for:"item-name-" + i}, "Item", nameIn),
+        h("label", {class:"price", for:"item-price-" + i}, "Line price (Tk)", priceIn)),
+      names.length ? chips : h("span", {class:"empty", text:"Add people at the bottom of the page first."}),
+      f.items.length > 1 ? h("button", {class:"link", type:"button", style:"align-self:flex-start", text:"Remove item",
+        on:{click:function(){ f.items.splice(i, 1); renderForm(); }}}) : null));
+  });
+
+  var payBox = h("div", {style:"display:flex;flex-direction:column;gap:8px"});
+  f.payments.forEach(function(p, i){
+    var amt = bind(h("input", {id:"pay-amount-" + i, type:"number", inputmode:"numeric", min:"0", step:"1", placeholder:"1000", value:p.amount}), p, "amount");
+    payBox.appendChild(h("div", {class:"grid"},
+      h("label", {for:"pay-name-" + i}, "Paid by", personSelect("pay-name-" + i, p.name, function(v){ p.name = v; }, "Choose")),
+      h("label", {class:"price", for:"pay-amount-" + i}, "Amount (Tk)", amt),
+      f.payments.length > 1 ? h("button", {class:"link", type:"button", style:"align-self:flex-end", "aria-label":"Remove payer " + (i+1), text:"Remove",
+        on:{click:function(){ f.payments.splice(i, 1); renderForm(); }}}) : null));
+  });
+
+  var dateIn = bind(h("input", {id:"order-date", type:"date", value:f.date}), f, "date");
+  var placeIn = bind(h("input", {id:"order-place", type:"text", maxlength:"60", placeholder:"Jhal Khelei Laal", value:f.place}), f, "place");
+  var refundIn = bind(h("input", {id:"refund-amount", type:"number", inputmode:"numeric", min:"0", step:"1", placeholder:"0", value:f.refundAmount}), f, "refundAmount");
+
+  var scanBox = null;
+  if (state.sample && state.imageTypes){
+    var fileIn = h("input", {id:"receipt-photo", type:"file", accept:state.imageTypes.join(","), disabled:state.scan.busy});
+    fileIn.addEventListener("change", function(){ if (fileIn.files && fileIn.files[0]) scanReceipt(fileIn.files[0]); });
+    scanBox = h("div", {class:"scan"},
+      h("label", {for:"receipt-photo"}, "Fill in from a receipt photo or screenshot", fileIn),
+      h("span", {class:"sub", role:"status", text:state.scan.msg || "Claude reads the items and prices. It uses your own Claude usage and asks your permission the first time."}));
+  } else if (state.scan.msg){
+    scanBox = h("span", {class:"sub", role:"status", text:state.scan.msg});
+  }
+  var form = h("form", {class:"card", novalidate:"novalidate"},
+    h("h2", {text:f.id ? "Edit order" : "New order"}),
+    scanBox,
+    h("div", {class:"grid"}, h("label", {for:"order-date"}, "Date", dateIn), h("label", {for:"order-place"}, "Restaurant", placeIn)),
+    h("h3", {text:"Items"}),
+    h("p", {class:"sub", text:"Add one row per portion. For 2x at Tk 340, add two rows of 170. Tap several names on a row to share that portion, or tap the same name on several rows."}),
+    itemsBox,
+    h("button", {type:"button", style:"align-self:flex-start", text:"Add item", on:{click:function(){ f.items.push({name:"", price:"", people:[]}); renderForm(); }}}),
+    h("h3", {text:"Payment"}),
+    payBox,
+    h("button", {type:"button", style:"align-self:flex-start", text:"Add another payer", on:{click:function(){ f.payments.push({name:"", amount:""}); renderForm(); }}}),
+    h("div", {class:"grid"},
+      h("label", {class:"price", for:"refund-amount"}, "Refund (Tk)", refundIn),
+      h("label", {for:"refund-to"}, "Refund received by", personSelect("refund-to", f.refundTo, function(v){ f.refundTo = v; }, "No refund"))),
+    h("div", {class:"preview", id:"preview", "aria-live":"polite"}),
+    f.error ? h("div", {class:"notice err", role:"alert", text:f.error}) : null,
+    h("div", {class:"actions"},
+      h("button", {class:"primary", type:"submit", disabled:!!state.busy.form, text:state.busy.form ? "Saving…" : "Save order"}),
+      h("button", {type:"button", text:"Cancel", on:{click:function(){ state.form = null; renderForm(); }}})));
+  form.addEventListener("submit", function(e){ e.preventDefault(); saveOrder(); });
+  el.appendChild(form);
+  renderPreview();
+}
+
+/* ---------- writes ---------- */
+function writeFailed(e){
+  if (e && (e.code === "invalid_argument" || e.code === "revoked" || e.code === "not_granted")){
+    state.canWrite = false; state.form = null;
+    state.message = "You can't change this page. Ask the owner to invite you as an editor.";
+  } else if (e && e.code === "quota_exceeded"){
+    state.message = "The page's storage is full. Delete old orders, then try again.";
+  } else {
+    state.message = "That change wasn't saved. Check your connection and try again.";
+  }
+  renderAll();
+}
+
+function saveOrder(){
+  var f = state.form; if (!f || state.busy.form) return;
+  var items = f.items.filter(function(it){ return num(it.price) || it.name.trim(); });
+  var err = "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) err = "Choose the order date.";
+  else if (!items.length) err = "Add at least one item with a price.";
+  else if (items.some(function(it){ return !num(it.price); })) err = "Every item needs a price above zero.";
+  else if (items.some(function(it){ return !it.people.length; })) err = "Tap who ordered each item.";
+  else if (f.payments.some(function(p){ return num(p.amount) && !p.name; })) err = "Choose who paid each amount.";
+  else if (!f.payments.some(function(p){ return p.name && num(p.amount); })) err = "Enter who paid and how much.";
+  else if (num(f.refundAmount) && !f.refundTo) err = "Choose who received the refund.";
+  var doc = {
+    date:f.date, place:f.place.trim(),
+    items:items.map(function(it){ return {name:it.name.trim() || "Item", price:num(it.price), people:it.people.slice()}; }),
+    payments:f.payments.filter(function(p){ return p.name && num(p.amount); }).map(function(p){ return {name:p.name, amount:num(p.amount)}; }),
+    refundAmount:num(f.refundAmount), refundTo:num(f.refundAmount) ? f.refundTo : "",
+    createdAt:f.createdAt || Date.now()
+  };
+  var r = err ? null : compute(doc);
+  if (!err && !r) err = "The refund is larger than the amount paid. Check the numbers.";
+  if (err){ f.error = err; renderForm(); return; }
+
+  var old = f.id ? state.orders.filter(function(o){ return o.id === f.id; })[0] : null;
+  doc.final = r.final;
+  doc.transfers = r.transfers.map(function(t){
+    var was = old && (old.transfers || []).filter(function(x){ return x.from === t.from && x.to === t.to && x.amount === t.amount && x.paid; })[0];
+    return was ? {from:t.from, to:t.to, amount:t.amount, paid:true, paidAt:was.paidAt || 0} : t;
+  });
+  var col = state.db.collection("orders");
+  var ref = f.id ? col.doc(f.id) : col.doc();
+  state.busy.form = true; f.error = ""; renderForm();
+  ref.set(doc).then(function(){
+    state.busy.form = false; state.form = null; state.message = ""; renderAll();
+  }, function(e){ state.busy.form = false; writeFailed(e); });
+}
+
+function setPaid(o, idx, paid){
+  if (state.busy[o.id]) return;
+  var ts = clone(o.transfers || []);
+  if (!ts[idx]) return;
+  ts[idx].paid = paid; ts[idx].paidAt = paid ? Date.now() : 0;
+  state.busy[o.id] = true; renderOpen(); renderHistory();
+  state.db.doc("orders/" + o.id).update({transfers:ts}).then(function(){
+    delete state.busy[o.id]; state.message = ""; renderAll();
+  }, function(e){ delete state.busy[o.id]; writeFailed(e); });
+}
+
+function removeOrder(o){
+  state.busy[o.id] = true; state.confirmDelete = null; renderHistory();
+  state.db.doc("orders/" + o.id).delete().then(function(){
+    delete state.busy[o.id]; renderAll();
+  }, function(e){ delete state.busy[o.id]; writeFailed(e); });
+}
+
+function scanReceipt(file){
+  var f = state.form;
+  if (!file || !f || !state.sample || state.scan.busy) return;
+  state.scan = {busy:true, msg:"Reading the photo. This can take up to a minute."};
+  renderForm();
+  var prompt = 'The image is a food order receipt or an order-details screenshot. Reply with only one JSON object in this shape: ' +
+    '{"place": string, "date": "YYYY-MM-DD", "items": [{"name": string, "qty": number, "price": number}], "total": number, "paid": number}. ' +
+    '"price" is the full price printed on that line, already multiplied by the quantity, as a plain number with no currency. ' +
+    '"total" is the final total charged. "paid" is the amount printed on a paid-with or payment line, or 0 when none is printed. ' +
+    'Use "" or 0 for anything that is not visible. Delivery fees, platform fees, discounts and VAT are not items.';
+  state.sample.json(prompt, {images:[file]}).then(function(d){
+    state.scan.busy = false;
+    if (state.form !== f){ state.scan.msg = ""; return; }
+    var items = [];
+    (d && Array.isArray(d.items) ? d.items : []).forEach(function(it){
+      if (!it || !num(it.price)) return;
+      var q = Math.min(num(it.qty) || 1, 20), name = String(it.name || "Item").slice(0, 60), price = num(it.price);
+      var each = Math.floor(price / q), extra = price - each * q;
+      for (var k = 0; k < q; k++) items.push({name:name, price:String(each + (k < extra ? 1 : 0)), people:[]});
+    });
+    if (!items.length){ state.scan.msg = "No items were found in that photo. Enter them by hand."; renderForm(); return; }
+    f.items = items;
+    if (d.place && !f.place) f.place = String(d.place).slice(0, 60);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d.date || "")) f.date = d.date;
+    var total = num(d.total), paid = num(d.paid) || total, note = "";
+    if (paid && !num(f.payments[0].amount)) f.payments[0].amount = String(paid);
+    if (total && paid > total){ f.refundAmount = String(paid - total); note = " The receipt shows " + tk(paid) + " paid against a " + tk(total) + " total, so " + tk(paid - total) + " is entered as a refund."; }
+    state.scan.msg = "Found " + items.length + " portion" + (items.length > 1 ? "s" : "") + ". A line like 2x is split into separate portions. Check the prices, tap who ordered each, and choose who paid." + note;
+    renderForm();
+  }, function(e){
+    state.scan.busy = false;
+    var c = e && e.code;
+    if (c === "not_granted" || c === "sampling_disabled" || c === "not_declared" || c === "capability_disabled" || c === "capability_removed" || c === "images_unavailable"){
+      state.imageTypes = null; state.scan.msg = "";
+    } else if (c === "rate_limited") state.scan.msg = "Your Claude usage limit was reached. Try later, or enter the items by hand.";
+    else if (c === "image_rejected") state.scan.msg = "That file couldn't be read. Try a JPEG or PNG screenshot.";
+    else if (c === "session_expired") state.scan.msg = "Sign in to Claude again, then retry the photo.";
+    else state.scan.msg = "The photo couldn't be read. Try again, or enter the items by hand.";
+    if (state.form === f) renderForm();
+  });
+}
+
+function savePeople(names, accounts){
+  if (state.busy.people) return;
+  state.busy.people = true;
+  state.db.doc("config/people").set({names:names, accounts:accounts || {}}).then(function(){
+    state.busy.people = false;
+  }, function(e){ state.busy.people = false; writeFailed(e); });
+}
+
+function copySummary(o, btn){
+  var r = compute(o), lines = ["Food split, " + niceDate(o.date)];
+  if (o.place || r) lines.push((o.place ? o.place + " · " : "") + (r ? "Final bill " + tk(r.final) : ""));
+  lines.push("");
+  if (r) r.shares.forEach(function(s){ lines.push(s.name + " - " + itemsOf(o, s.name) + " - " + tk(s.cost)); });
+  if ((o.transfers || []).length){
+    lines.push("", "Who pays whom:");
+    o.transfers.forEach(function(t){ lines.push(t.from + " -> " + t.to + " " + tk(t.amount) + (t.paid ? " (paid)" : "")); });
+  }
+  var done = function(ok){ btn.textContent = ok ? "Copied" : "Copy didn't work"; setTimeout(function(){ btn.textContent = "Copy summary"; }, 1800); };
+  try { navigator.clipboard.writeText(lines.join("\n")).then(function(){ done(true); }, function(){ done(false); }); }
+  catch (e){ done(false); }
+}
+
+function renderAll(){ renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); }
+
+/* ---------- start ---------- */
+function start(){
+  renderAll();
+  var use = window.claude && window.claude.use ? window.claude.use.bind(window.claude) : null;
+  if (!use){ state.status = "signedout"; renderAll(); return; }
+  Promise.all([use("db"), use("user")]).then(function(res){
+    var db = res[0], user = res[1];
+    if (!db){ state.status = "signedout"; renderAll(); return; }
+    state.db = db;
+    var perm = user ? Promise.all([user.can("data.write"), user.canEdit(), user.isOwner(), user.id()]) : Promise.resolve([false, false, false, null]);
+    perm.then(function(p){
+      state.canWrite = p[0] === true || (p[0] === null && (p[1] || p[2]));
+      state.isOwner = !!p[2]; state.uid = p[3] || null;
+      renderAll();
+    });
+    use("sample").then(function(s){
+      if (!s) return;
+      s.limits().then(function(l){
+        if (!l || !l.images) return;
+        state.sample = s; state.imageTypes = l.images.mediaTypes || ["image/jpeg", "image/png"];
+        if (state.form) renderForm();
+      }, function(){});
+    }, function(){});
+    var timer = setTimeout(function(){ state.slow = true; renderNotice(); }, 10000);
+    function confirmed(snap){
+      if (snap.metadata && snap.metadata.fromCache) return;
+      clearTimeout(timer); state.slow = false;
+    }
+    function failed(){ clearTimeout(timer); state.slow = false; state.status = "error"; renderAll(); }
+    db.collection("orders").orderBy("date", "desc").limit(300).onSnapshot(function(snap){
+      confirmed(snap);
+      state.orders = snap.docs.map(function(d){ var o = clone(d.data() || {}); o.id = d.id; return o; })
+        .sort(function(a, b){ return a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0) : (a.date < b.date ? 1 : -1); });
+      if (state.status !== "error") state.status = "ready";
+      renderNotice(); renderOpen(); renderHistory(); renderPeople();
+      if (!state.form) renderForm();
+    }, failed);
+    db.doc("config/people").onSnapshot(function(snap){
+      var d = snap.exists ? snap.data() : null;
+      var names = d && Array.isArray(d.names) ? d.names.filter(function(n){ return typeof n === "string" && n; }) : [];
+      var changed = names.join("|") !== state.people.join("|");
+      state.people = names;
+      state.accounts = d && d.accounts && typeof d.accounts === "object" ? clone(d.accounts) : {};
+      renderPeople(); renderOpen(); renderHistory();
+      if (changed && state.form) renderForm();
+    }, failed);
+  }, function(){ state.status = "signedout"; renderAll(); });
+}
+start();
+})();
+</script>
+</body>
+</html>
