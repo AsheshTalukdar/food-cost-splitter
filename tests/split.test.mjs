@@ -1,6 +1,6 @@
 // The split used by the Firebase page. No install and no network needed.
 import { check, failed } from "./harness.mjs";
-import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText, votesBy } from "../web/split.js";
+import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText, votesBy, foodTrends } from "../web/split.js";
 
 console.log("Split (Firebase page)");
 const total = (r) => r.shares.reduce((s, p) => s + p.cost, 0);
@@ -59,4 +59,13 @@ const mt = monthText("Nawaz", "December 2026", [{ name: "Lunch", ...spending([or
 check("the monthly text lists team, order and item", /Total spent: Tk 400/.test(mt) && /Team: Lunch, Tk 400/.test(mt) && /2026-11-16  X: Tk 400/.test(mt) && /=A: Tk 400/.test(mt), mt);
 const vb = votesBy([at("A", { a: 1, b: -1 }), at("B", { a: 1 }), at("C", { a: -1 }), at("D")], "a");
 check("one person's votes are counted across orders", vb.up === 2 && vb.down === 1, vb);
+const meal = (date, place, ...items) => ({ date, place, items: items.map(([name, price, ...people]) => ({ name, price, people })) });
+const eaten = [meal("2026-12-10", "Star", ["Beef Tehari", 300, "n"], ["Borhani", 90, "n", "s"], ["Item", 50, "n"]), meal("2026-12-05", "Dine", ["tehari (beef)", 340, "n"], ["Tehari", 200, "s"]), meal("2026-10-01", "Star", ["Naan", 40, "s"], ["Naan", 40, "s"], ["BEEF  TEHARI", 320, "s"])];
+const ft = foodTrends(eaten);
+check("spellings of one food are joined, different foods are not", ft.foods[0].name === "Beef Tehari" && ft.foods[0].count === 3 && ft.foods[0].each === 320 && ft.kinds === 4, ft);
+check("who had a food is counted", ft.foods[0].people.map((p) => p.id + p.count).join() === "n2,s1" && ft.foods[0].places[0].name === "Star" && ft.foods[0].places[0].count === 2, ft.foods[0]);
+check("a shared portion counts once for the team and once for each person", ft.portions === 7 && ft.foods.find((f) => f.name === "Borhani").count === 1 && ft.foods.find((f) => f.name === "Borhani").people.length === 2, ft);
+check("a favourite is something had more than once", ft.favourites.map((f) => f.id + f.name + f.count).sort().join() === "nBeef Tehari2,sNaan2", ft.favourites);
+check("the time filter leaves older orders out", foodTrends(eaten, "2026-12-01").portions === 4 && foodTrends(eaten, "2027-01-01").portions === 0);
+check("Bangla food names work", foodTrends([meal("2026-12-01", "", ["গরুর তেহারি", 100, "n"], ["তেহারি গরুর", 100, "n"])]).foods[0].count === 2);
 process.exitCode = failed() ? 1 : 0;

@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText, votesBy } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText, votesBy, foodTrends } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -227,7 +227,7 @@ function watchOrders(id, err) {
   stopOrders = data.watchOrders(id, state.max, (o) => {
     delete state.summaries[id];
     state.orders = o.sort((a, b) => (a.date === b.date ? (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) : a.date < b.date ? 1 : -1));
-    renderOpen(); renderForm(false); renderBest(); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
+    renderOpen(); renderForm(false); renderBest(); renderFood(); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
   }, err);
   return () => stopOrders();
 }
@@ -672,6 +672,41 @@ function renderBest() {
   wrap.addEventListener("toggle", () => { ui.open.best = wrap.open; });
   draw("best", wrap);
 }
+const RANGES = [["30 days", 30], ["3 months", 91], ["All time", 0]];
+function renderFood() {
+  if (!state.team || !state.orders || state.team.archived) return draw("food");
+  const range = ui.foodDays ?? 30, from = new Date();
+  from.setDate(from.getDate() - range);
+  const t = foodTrends(state.orders, range ? isoDay(from) : ""), most = t.foods[0]?.count || 1;
+  const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : n + " times");
+  const tile = (label, value) => h("div", { class: "stat" }, h("span", { class: "sub", text: label }), h("span", { class: "total num", text: value }));
+  const food = (f, i) => {
+    const who = f.people.slice(0, 3).map((p) => nameOf(p.id) + " " + p.count).join(", ") + (f.people.length > 3 ? " +" + (f.people.length - 3) + " more" : "");
+    const d = h("details", { class: "food" }, h("summary", {}, h("span", { class: "rank num", text: String(i + 1) }),
+      h("div", { class: "who" }, h("strong", { text: f.name }), h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "bar", style: "width:" + Math.max(3, f.count / most * 100) + "%" })), h("small", { text: who })),
+      h("span", { class: "count-n num", "aria-label": f.count + (f.count === 1 ? " portion" : " portions"), text: String(f.count) })),
+    h("div", { class: "fooddetail" }, h("div", { class: "spend" }, h("span", { text: "Average menu price" }), h("span", { class: "num", text: tk(f.each) })),
+      h("strong", { text: "Who had it" }), f.people.map((p) => h("div", { class: "spend" }, h("span", { text: nameOf(p.id) }), h("span", { class: "num", text: times(p.count) }))),
+      f.places.length ? [h("strong", { text: "Ordered from" }), ...f.places.map((p) => h("div", { class: "spend" }, h("span", { text: p.name }), h("span", { class: "num", text: times(p.count) })))] : null));
+    d.open = ui.open.foodKey === f.key;
+    d.addEventListener("toggle", () => { if (d.open) ui.open.foodKey = f.key; else if (ui.open.foodKey === f.key) ui.open.foodKey = ""; });
+    return d;
+  };
+  const favourites = t.favourites.filter((f) => state.members.some((m) => m.id === f.id && m.active));
+  const wrap = h("details", { class: "card" }, h("summary", {}, h("h2", { text: "Food trends" })), h("div", { class: "body" },
+    h("div", { class: "chips", role: "group", "aria-label": "Time" }, RANGES.map(([label, days]) => btn(label, "chip", () => { ui.foodDays = days; renderFood(); }, { id: "food-" + days, "aria-pressed": String(days === range) }))),
+    t.portions ? [h("div", { class: "stats three" }, tile("Portions", String(t.portions)), tile("Foods", String(t.kinds)), tile("Average", tk(t.each))),
+      h("h3", { text: "Most ordered" }), h("div", {}, t.foods.map(food)),
+      h("h3", { text: "Everyone's favourite" }),
+      favourites.length ? h("div", { class: "rows" }, favourites.map((f) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameOf(f.id) }), h("small", { text: f.name })), h("span", { class: "num sub", text: times(f.count) }))))
+        : h("p", { class: "empty", text: "Nobody has had the same food twice in this time." }),
+      h("span", { class: "sub", text: "Tap a food for details. Prices are menu prices. A shared portion counts once for each person who had it." })]
+      : h("p", { class: "empty", text: state.orders.length ? "No food was ordered in this time. Choose a longer one." : "No orders yet. The foods your team orders most will show here." }),
+    state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null));
+  wrap.open = !!ui.open.food;
+  wrap.addEventListener("toggle", (e) => { if (e.target === wrap) ui.open.food = wrap.open; });
+  draw("food", wrap);
+}
 function renderHistory() {
   if (!state.team || !state.orders) return draw("history");
   draw("history", h("h2", { text: "History" }),
@@ -906,7 +941,7 @@ function renderSite() {
     })) : none("No deleted teams.")))));
 }
 
-function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderBest(); renderHistory(); renderPeople(); renderSite(); }
+function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderBest(); renderFood(); renderHistory(); renderPeople(); renderSite(); }
 
 /* ---------- start ---------- */
 function readHash() {

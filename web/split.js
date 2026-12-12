@@ -139,6 +139,44 @@ export function bestPlaces(orders, max = 10) {
     .sort((a, b) => b.up - a.up || a.down - b.down || b.orders - a.orders || a.name.localeCompare(b.name)).slice(0, max);
 }
 
+// "Beef Tehari", "beef tehari" and "Tehari (Beef)" are the same food. "Tehari" is not, so it stays apart.
+const foodKey = (name) => String(name || "").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).sort().join(" ");
+// What a team eats. Each item row is one portion. Someone sharing a portion counts as having it once,
+// so people's counts can add up to more than the portions. `since` is a date, or "" for everything.
+// Orders must be newest first, so the latest spelling is shown.
+export function foodTrends(orders, since = "", max = 10) {
+  const foods = new Map(), eaters = new Map();
+  let portions = 0, spent = 0;
+  const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  const ranked = (map, label) => [...map].map(([k, count]) => ({ [label]: k, count })).sort((a, b) => b.count - a.count);
+  for (const o of orders) {
+    if (o.date < since) continue;
+    for (const it of o.items || []) {
+      const key = foodKey(it.name), price = num(it.price);
+      // "Item" is what the form saves when no name was typed.
+      if (!key || key === "item" || !price || !(it.people || []).length) continue;
+      if (!foods.has(key)) foods.set(key, { key, name: it.name.trim(), count: 0, spent: 0, people: new Map(), places: new Map() });
+      const f = foods.get(key);
+      f.count += 1; f.spent += price; portions += 1; spent += price;
+      if (o.place) add(f.places, o.place.trim());
+      for (const id of new Set(it.people)) {
+        add(f.people, id);
+        if (!eaters.has(id)) eaters.set(id, new Map());
+        add(eaters.get(id), key);
+      }
+    }
+  }
+  const all = [...foods.values()].sort((a, b) => b.count - a.count || b.spent - a.spent || a.name.localeCompare(b.name));
+  const order = new Map(all.map((f, i) => [f.key, i]));
+  return {
+    portions, kinds: all.length, each: portions ? Math.round(spent / portions) : 0,
+    foods: all.slice(0, max).map((f) => ({ key: f.key, name: f.name, count: f.count, each: Math.round(f.spent / f.count), people: ranked(f.people, "id"), places: ranked(f.places, "name") })),
+    // Having something once doesn't make it a favourite.
+    favourites: [...eaters].map(([id, m]) => { const [key, count] = [...m].sort((a, b) => b[1] - a[1] || order.get(a[0]) - order.get(b[0]))[0]; return { id, name: foods.get(key).name, count }; })
+      .filter((f) => f.count > 1).sort((a, b) => b.count - a.count),
+  };
+}
+
 // What one person spent, order by order and item by item. Item costs are after discounts and fees,
 // in whole taka, and always add up to the person's cost for that order.
 export function spending(orders, me) {
