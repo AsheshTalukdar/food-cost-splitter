@@ -6,7 +6,8 @@ rules_version = '2';
 // teamRequests/{uid}            a person's request for a new team, one at a time
 // invites/{code}                {teamId, teamName}
 // directory/{t}                 {name}   team names any signed-in person can see, so they can ask to join
-// teams/{t}                     {name, invite, admins:[uid], archived, createdAt}
+// teams/{t}                     {name, invite, admins:[uid], owner, archived, createdAt}
+//   The owner is who the team was made for. Teams from before this field count their first admin as owner.
 // teams/{t}/members/{memberId}  {name, uid, active, bkash}   uid is "" until the person joins
 // teams/{t}/access/{uid}        {uid, memberId, code, joinedAt}   having this document means being in the team
 // teams/{t}/joinRequests/{uid}  {name, createdAt}   waiting for a team admin
@@ -86,16 +87,24 @@ service cloud.firestore {
       function validTeam() {
         let d = request.resource.data;
         return text(d.name, 1, 30) && text(d.invite, 20, 80) && d.archived is bool
-          && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 60;
+          && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 60
+          && ownerOf(d) in d.admins;
+      }
+      function ownerOf(d) { return d.get('owner', d.admins[0]); }
+      // Any admin can add admins or step down. Only the owner can take the role from someone else, or hand over the team.
+      function fairAdminChange() {
+        return ownerOf(resource.data) == me()
+          || (ownerOf(request.resource.data) == ownerOf(resource.data)
+            && resource.data.admins.toSet().difference(request.resource.data.admins.toSet()).hasOnly([me()]));
       }
       function asked(uid) { return exists(/databases/$(db)/documents/teams/$(t)/joinRequests/$(uid)); }
       allow get: if isMember(t) || isSiteAdmin();
       allow list: if isSiteAdmin();
       allow create: if isSiteAdmin() && validTeam() && request.resource.data.archived == false
-        && request.resource.data.keys().hasOnly(['name', 'invite', 'admins', 'archived', 'createdAt']);
+        && request.resource.data.keys().hasOnly(['name', 'invite', 'admins', 'owner', 'archived', 'createdAt']);
       allow update: if validTeam() && (
-        (isTeamAdmin(t) && changed().hasOnly(['name', 'invite', 'admins']))
-        || (isSiteAdmin() && changed().hasOnly(['admins', 'archived'])));
+        (isTeamAdmin(t) && changed().hasOnly(['name', 'invite', 'admins', 'owner']) && fairAdminChange())
+        || (isSiteAdmin() && changed().hasOnly(['admins', 'owner', 'archived'])));
 
       match /access/{uid} {
         allow get, list: if isMember(t) || isSiteAdmin();
@@ -145,6 +154,9 @@ service cloud.firestore {
         // They can attach a Google account only to an unused name, and only when that person asked for it.
         allow update: if isTeamAdmin(t) && validMember()
           && changed().hasOnly(['name', 'active', 'uid'])
+          // An admin's own entry can't be changed by other admins, except to finish a claim they made.
+          && (resource.data.uid == '' || resource.data.uid == me() || !(resource.data.uid in getAfter(teamPath(t)).data.admins)
+            || exists(/databases/$(db)/documents/teams/$(t)/claims/$(resource.data.uid)))
           && (request.resource.data.uid == resource.data.uid
             || (resource.data.uid == ''
               && get(/databases/$(db)/documents/teams/$(t)/claims/$(request.resource.data.uid)).data.memberId == id));

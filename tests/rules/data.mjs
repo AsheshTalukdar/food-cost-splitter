@@ -47,7 +47,17 @@ export default async function ({ as, yes, no }) {
   await yes("naw leaves", d.naw.leave(await team("naw"), old.id));
   await yes("naw rejoins as the same person", d.naw.join(t, code, "Nawaz", "", old.id));
   await no("the only admin cannot leave", d.ash.leave(await team("ash"), "ash"));
-  await yes("ash makes sha an admin", d.ash.setAdmin(t, "sha", true));
+  await yes("ash, the owner, makes two people admins at once", d.ash.addAdmins(t, ["sha", "naw"]));
+  await no("an admin cannot take the role from another admin", d.sha.dropAdmin(t, "naw"));
+  await no("an admin cannot remove another admin from the team", d.sha.removePerson(await team("sha"), { id: old.id, uid: "naw" }));
+  await no("an admin cannot remove the owner", d.sha.removePerson(await team("sha"), { id: "ash", uid: "ash" }));
+  await no("an admin cannot hide another admin", fs.updateDoc(fs.doc(as("sha"), "teams", t, "members", old.id), { active: false }));
+  await no("an admin cannot take over as owner", d.sha.setOwner(t, "sha"));
+  await yes("an admin can step down", d.naw.dropAdmin(t, "naw"));
+  await yes("the owner makes naw an admin again", d.ash.addAdmins(t, ["naw"]));
+  await yes("the owner can take the role away", d.ash.dropAdmin(t, "naw"));
+  await no("the owner cannot leave before handing over", d.ash.leave(await team("ash"), "ash"));
+  await yes("ash hands the team to sha", d.ash.setOwner(t, "sha"));
   await yes("ash leaves", d.ash.leave(await team("ash"), "ash"));
   await yes("sha removes naw", d.sha.removePerson(await team("sha"), { id: old.id, uid: "naw" }));
   await yes("naw finds the team in the list", d.naw.listTeams([]).then((l) => must(l[0].name === "Lunch" && !l[0].asked && !l[0].invite, JSON.stringify(l))));

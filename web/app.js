@@ -19,7 +19,7 @@ const blank = () => ({
 });
 let state = { status: "loading", ...blank() };
 let data = null;
-const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {} };
+const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {} };
 let userStops = [], teamStops = [], joinStops = {};
 
 /* ---------- small helpers ---------- */
@@ -93,6 +93,8 @@ async function copy(text, button, label) {
 function copyBtn(label, text, cls = "small") { const b = btn(label, cls, () => copy(typeof text === "function" ? text() : text, b, label)); return b; }
 
 /* ---------- people ---------- */
+const ownerOf = (t) => t.owner || t.admins[0];
+const roleOf = (t, m) => (!m.uid ? "Not joined yet" : m.uid === ownerOf(t) ? "Team owner" : t.admins.includes(m.uid) ? "Team admin" : "Member");
 const mySeat = () => (state.teams || []).find((t) => t.teamId === state.teamId);
 const myId = () => mySeat()?.memberId || "";
 const amAdmin = () => !!state.team && state.team.admins.includes(state.user.uid);
@@ -332,7 +334,7 @@ function renderBar() {
     h("button", { type: "button", id: "burger", class: "burger", "aria-label": joining + asks ? "Open menu, requests waiting" : "Open menu", "aria-haspopup": "dialog", on: { click: () => $("menu").showModal() } },
       h("i"), h("i"), h("i"), joining + asks ? h("span", { class: "dot" }) : null),
     h("h1", { text: "DenaPaona" }),
-    state.teamId ? h("div", { class: "where" }, h("strong", { text: teamLabel(state.teamId) }), h("div", { class: "sub", text: state.profile.nickname + (amAdmin() ? " · team admin" : "") })) : null);
+    state.teamId ? h("div", { class: "where" }, h("strong", { text: teamLabel(state.teamId) }), h("div", { class: "sub", text: state.profile.nickname + (amAdmin() ? (ownerOf(state.team) === state.user.uid ? " · team owner" : " · team admin") : "") })) : null);
   const fill = (b, text, count) => { b.append(h("span", { text }), count ? h("span", { class: "count", text: String(count) }) : ""); return b; };
   const item = (text, view, count) => fill(btn("", "item", () => go(view), { "aria-current": state.view === view ? "page" : null }), text, count);
   draw("menu-body",
@@ -357,7 +359,7 @@ async function loadSummary(id) {
 }
 function joinedTeam({ teamId, memberId }) {
   const live = teamId === state.teamId && state.team && state.orders;
-  const s = live ? { team: state.team, orders: state.orders } : state.summaries[teamId];
+  const s = live ? { team: state.team, orders: state.orders, members: state.members } : state.summaries[teamId];
   const body = h("div", { class: "body" });
   const wrap = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: teamLabel(teamId) })), body);
   wrap.open = !!ui.open["p" + teamId];
@@ -368,17 +370,45 @@ function joinedTeam({ teamId, memberId }) {
   if (!s) body.append(h("p", { class: "empty", text: "Loading…" }));
   else if (s.error) body.append(h("p", { class: "empty", text: s.error }), btn("Try again", "small", () => { delete state.summaries[teamId]; renderAccount(); loadSummary(teamId); }));
   else {
-    const b = balance(s.orders, memberId), url = location.origin + "/#join=" + s.team.invite, last = s.team.admins.length === 1 && s.team.admins[0] === state.user.uid;
+    const b = balance(s.orders, memberId), url = location.origin + "/#join=" + s.team.invite, owner = ownerOf(s.team) === state.user.uid;
     body.append(h("div", { class: "stats" },
       h("div", { class: "stat" }, h("span", { class: "sub", text: "You owe" }), h("span", { class: "total num", text: tk(b.owe) })),
       h("div", { class: "stat" }, h("span", { class: "sub", text: "You're owed" }), h("span", { class: "total num", text: tk(b.owed) }))),
     h("div", { class: "actions" }, btn("Open team", "small primary", () => { if (teamId !== state.teamId) openTeam(teamId); go("home"); }),
       s.team.archived ? null : copyBtn("Copy invite link", url),
-      last ? null : confirmBtn("leave" + teamId, "Leave team", "Tap again to leave", () => run("people", () => data.leave(s.team, memberId), () => { delete state.summaries[teamId]; ui.note = "You left " + teamLabel(teamId) + "."; }), ui.busy.people)));
-    if (last) body.append(h("span", { class: "sub", text: "You're the only team admin. Make someone else an admin before you leave." }));
+      owner ? null : confirmBtn("leave" + teamId, "Leave team", "Tap again to leave", () => run("people", () => data.leave(s.team, memberId), () => { delete state.summaries[teamId]; ui.note = "You left " + teamLabel(teamId) + "."; }), ui.busy.people)));
+    if (owner) body.append(h("span", { class: "sub", text: "You own this team. To leave, first make someone else the owner." }));
     else if (ui.confirm === "leave" + teamId && (b.owe || b.owed)) body.append(h("span", { class: "sub", text: "You still have unsettled payments here. They stay in the team's history." }));
+    if (s.team.admins.includes(state.user.uid) && !s.team.archived) body.append(manageBox(s, memberId));
   }
   return wrap;
+}
+// Admins manage people here. The owner can do everything; other admins can't touch admins.
+function manageBox({ team: t, members }, myMember) {
+  const me = state.user.uid, owner = ownerOf(t) === me, busy = !!ui.busy.people;
+  const people = members.filter((m) => m.active).sort((a, b) => a.name.localeCompare(b.name));
+  const act = (work, note) => run("people", work, () => { ui.note = note; delete state.summaries[t.id]; if (t.id !== state.teamId) loadSummary(t.id); });
+  const can = people.filter((m) => m.uid && !t.admins.includes(m.uid));
+  const picked = (ui.picked[t.id] = new Set([...(ui.picked[t.id] || [])].filter((u) => can.some((m) => m.uid === u))));
+  const make = btn("Make admin", "small primary", () => { const l = [...picked]; picked.clear(); act(() => data.addAdmins(t.id, l), l.length > 1 ? l.length + " people are now admins." : "They're now an admin."); });
+  const count = () => { make.disabled = busy || !picked.size; make.textContent = picked.size > 1 ? "Make " + picked.size + " people admins" : "Make admin"; };
+  count();
+  return h("div", { class: "block" }, h("strong", { text: "Manage people" }),
+    can.length ? [h("span", { class: "sub", text: "Tap one or more members to make them admins." }),
+      h("div", { class: "chips", role: "group", "aria-label": "Members to make admins" }, can.map((m) => {
+        const b = btn(m.name, "chip", () => { if (picked.has(m.uid)) picked.delete(m.uid); else picked.add(m.uid); b.setAttribute("aria-pressed", String(picked.has(m.uid))); count(); }, { "aria-pressed": String(picked.has(m.uid)) });
+        return b;
+      })), h("div", {}, make)] : null,
+    h("div", { class: "rows" }, people.map((m) => {
+      const key = t.id + m.id, isAdmin = !!m.uid && t.admins.includes(m.uid), mine = m.id === myMember;
+      return h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: m.name + (mine ? " (you)" : "") }), h("small", { text: roleOf(t, m) })),
+        h("div", { class: "end" },
+          owner && isAdmin && !mine ? [confirmBtn("own" + key, "Make owner", "Tap again to hand over the team", () => act(() => data.setOwner(t.id, m.uid), m.name + " now owns the team."), busy),
+            btn("Remove admin", "small", () => act(() => data.dropAdmin(t.id, m.uid), m.name + " is no longer an admin."), { disabled: busy })] : null,
+          mine && isAdmin && !owner ? confirmBtn("step" + key, "Stop being admin", "Tap again to confirm", () => act(() => data.dropAdmin(t.id, me), "You're no longer an admin of " + t.name + "."), busy) : null,
+          !mine && (owner || !isAdmin) ? confirmBtn("rm" + key, "Remove", "Tap again to remove", () => act(() => data.removePerson(t, m), m.name + " was removed from the team."), busy) : null));
+    })),
+    owner ? null : h("span", { class: "sub", text: "Only the team owner can remove an admin." }));
 }
 function profilePage() {
   return [backBtn(), profileCard(),
@@ -654,15 +684,14 @@ function renderPeople() {
       h("div", { class: "actions" }, used ? null : btn("Approve", "small primary", () => act(() => data.approveClaim(t.id, c)), { disabled: busy }), btn("Reject", "small", () => act(() => data.dropClaim(t.id, c.id)), { disabled: busy }))));
   }
   card.append(h("div", { class: "rows" }, active().map((m) => {
-    const isAdmin = m.uid && t.admins.includes(m.uid), end = h("div", { class: "end" });
+    const end = h("div", { class: "end" });
     if (!m.uid && iAmNew && !state.myClaim) end.append(btn("This is me", "small", () => act(() => data.claimName(t.id, m.id)), { disabled: busy }));
     if (state.myClaim?.memberId === m.id) end.append(h("span", { class: "pill unpaid", text: "Waiting for admin" }), btn("Cancel", "small", () => act(() => data.dropClaim(t.id, state.user.uid)), { disabled: busy }));
-    if (admin && m.uid && !(isAdmin && t.admins.length === 1)) end.append(btn(isAdmin ? "Remove admin" : "Make admin", "small", () => act(() => data.setAdmin(t.id, m.uid, !isAdmin)), { disabled: busy }));
-    if (admin && m.id !== me) end.append(confirmBtn("rm" + m.id, "Remove", "Tap again to remove", () => act(() => data.removePerson(t, m)), busy));
     return h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameOf(m.id) + (m.id === me ? " (you)" : "") }),
-      h("small", { text: [isAdmin ? "Team admin" : m.uid ? "Member" : "Not joined yet", m.bkash ? "bKash " + m.bkash : ""].filter(Boolean).join(" · ") })), end);
+      h("small", { text: [roleOf(t, m), m.bkash ? "bKash " + m.bkash : ""].filter(Boolean).join(" · ") })), end);
   })));
   if (admin && !t.archived) {
+    card.append(h("div", {}, btn("Manage people", "small", () => { ui.open["p" + t.id] = true; go("profile"); })));
     const form = h("form", { class: "grid", novalidate: "" }, h("label", { for: "person-new" }, "Name", draft("person-new", "", { placeholder: "Name" })), h("button", { type: "submit", style: "align-self:flex-end", disabled: busy, text: "Add" }));
     form.addEventListener("submit", (e) => {
       e.preventDefault();

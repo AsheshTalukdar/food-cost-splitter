@@ -8,5 +8,5 @@ export const firebaseConfig = {
   appId: "1:139118018578:web:dac779819f90882ed098cb",
 };
 
-// The reCAPTCHA Enterprise site key for App Check. Also public. Photo reading stays off on the live site until it is set.
-export const recaptchaSiteKey = "";
+// The reCAPTCHA Enterprise site key for App Check. Also public. Photo reading is off on the live site when this is empty.
+export const recaptchaSiteKey = "6LdHF0YuAAAAAMHAhWVEnif03OJwplWfGIFgbs3W";

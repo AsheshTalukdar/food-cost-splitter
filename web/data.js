@@ -31,8 +31,8 @@ export function makeData(fs, db, user) {
     teamMembers: async (t) => rows(await getDocs(collection(db, "teams", t, "members"))),
     // For the profile page: one team's details and recent orders, read once.
     async teamSummary(t, max) {
-      const [team, orders] = await Promise.all([getDoc(at("teams", t)), getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc"), limit(max)))]);
-      return { team: { id: t, ...team.data() }, orders: rows(orders) };
+      const [team, members, orders] = await Promise.all([getDoc(at("teams", t)), getDocs(collection(db, "teams", t, "members")), getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc"), limit(max)))]);
+      return { team: { id: t, ...team.data() }, members: rows(members), orders: rows(orders) };
     },
     allOrders: async (t) => rows(await getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc")))),
 
@@ -54,7 +54,7 @@ export function makeData(fs, db, user) {
     // Site admin only. Makes the team with `owner` as its first admin.
     async createTeam(teamName, owner, ownerName, isRequest) {
       const t = newId(), code = newCode(), b = writeBatch(db);
-      b.set(at("teams", t), { name: teamName, invite: code, admins: [owner], archived: false, createdAt: serverTimestamp() });
+      b.set(at("teams", t), { name: teamName, invite: code, admins: [owner], owner, archived: false, createdAt: serverTimestamp() });
       b.set(at("invites", code), { teamId: t, teamName });
       b.set(at("directory", t), { name: teamName });
       b.set(at("teams", t, "members", owner), { name: ownerName, uid: owner, active: true, bkash: "" });
@@ -120,7 +120,9 @@ export function makeData(fs, db, user) {
       if (m.uid) b.delete(at("teams", team.id, "access", m.uid));
       await b.commit();
     },
-    setAdmin: (t, who, on) => updateDoc(at("teams", t), { admins: on ? arrayUnion(who) : arrayRemove(who) }),
+    addAdmins: (t, uids) => updateDoc(at("teams", t), { admins: arrayUnion(...uids) }),
+    dropAdmin: (t, who) => updateDoc(at("teams", t), { admins: arrayRemove(who) }),
+    setOwner: (t, who) => updateDoc(at("teams", t), { owner: who, admins: arrayUnion(who) }),
     async newInvite(team) {
       const code = newCode(), b = writeBatch(db);
       b.update(at("teams", team.id), { invite: code });

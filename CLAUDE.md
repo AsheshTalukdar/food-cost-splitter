@@ -9,7 +9,7 @@ The app is moving from Netlify to Firebase project `denapaona-app-0` on the free
 - `web/`: the new page, plain ES modules with no build step. `app.js` draws the page, `data.js` holds every Firestore read and write, `split.js` the calculation and form checks, `scan.js` the photo reading, and `firebase.js` the connection. Firebase comes from Google's CDN, with the version in each URL.
 - `npm run dev`: runs `web/` at http://localhost:5050 with pretend people and a throwaway local database. Needs the Firebase CLI and Java. Ashesh is the site admin there. Photo reading uses the key in `.env`.
 - `data.js`, `split.js` and `scan.js` take Firebase as arguments or don't use it, so Node can test them. Keep it that way.
-- Photo reading stays off on the live site until `recaptchaSiteKey` in `web/firebase-config.js` is set (App Check with reCAPTCHA Enterprise).
+- Photo reading on the live site goes through Firebase AI Logic, which holds the Gemini key on Google's side. App Check (reCAPTCHA Enterprise, `recaptchaSiteKey` in `web/firebase-config.js`) guards it.
 - `firestore.rules`: all permissions, with the data layout described at the top. The page only hides buttons.
 - `firestore.indexes.json`: lets a person find their own teams with a collection group query on `access.uid`.
 - `web/firebase-config.js`: the public project config. Not a secret.
@@ -18,10 +18,11 @@ The app is moving from Netlify to Firebase project `denapaona-app-0` on the free
 - The page must recalculate transfers with `compute()` when it shows an order, because rules can't check the arithmetic.
 - Either the person who owes or the person owed can mark a payment. Methods: bKash (default), Cash, Bank, or none.
 - Three ways into a team: the invite link (joins right away, and any member can share it), asking to join from the team list (a team admin accepts), or requesting a new team (the site admin approves). `directory/{teamId}` holds only the team's name, because any signed-in person can read it.
+- Each team has one `owner` (whoever it was created for; teams without the field count `admins[0]`). Admins can add admins, remove ordinary members and step down. Only the owner can remove an admin or hand over the team, and the owner can't leave before doing so. People are managed in the profile under the expanded team, not on the team page.
 - Navigation is a sidebar (`<dialog id="menu">`) that is closed by default. Pages are `state.view`: `home` (the open team), `profile`, `find`, `new` and `site`, kept in the address as `#profile` and so on, so the browser's back button works. Orders and history appear only on the team page.
 - The first sign-in asks only for a nickname. The bKash number is set later in the profile.
 - A site admin is a `siteAdmins/{uid}` document added by hand in the Firebase console.
-- Photo reading will use Firebase AI Logic (Gemini Developer API) in this order: `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
+- Photo reading model order: `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
 
 ## Layout
 
