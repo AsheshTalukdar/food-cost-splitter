@@ -35,4 +35,7 @@ check("the form becomes a clean order", cleanOrder(form).order.items.length === 
 check("an item with nobody tapped is refused", /Tap who/.test(cleanOrder({ ...form, items: [{ name: "A", price: "4", people: [] }] }).error));
 const txt = toText("Lunch", [order, changed], (x) => x, "today");
 check("the text download lists costs and payments", /2 orders/.test(txt) && /n to s: Tk 400, paid by bKash/.test(txt) && /n to s: Tk 400, NOT PAID/.test(txt), txt);
+const scanned = { ...order, scan: { model: "gemini-3.6-flash", photos: 2, failed: ["gemini-4-hydrogen"] } };
+check("the text download says which model read the photos", toText("L", [scanned], (x) => x, "t").includes("Scanned by: Gemini 3.6 Flash (2 photos). Tried first, but couldn't read it: Gemini 4 Hydrogen"));
+check("an order typed by hand has no scan line", !toText("L", [order], (x) => x, "t").includes("Scanned") && !("scan" in cleanOrder(form).order));
 process.exitCode = failed() ? 1 : 0;

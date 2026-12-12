@@ -37,6 +37,14 @@ export default async function ({ as, yes, no, env }) {
   await yes("naw undoes it", d.naw.undoPaid(t, o.id, debts(o)[0]));
   await no("naw cannot edit sha's order", d.naw.editOrder(t, o.id, cleanOrder(form).order));
 
+  const scan = { model: "gemini-4-hydrogen", photos: 2, failed: [] };
+  await yes("a scanned order is saved with its model", d.sha.addOrder(t, cleanOrder({ ...form, place: "Scan", scan }).order));
+  const so = (await orders("sha")).find((x) => x.place === "Scan");
+  await yes("an edit keeps the scan record", d.sha.editOrder(t, so.id, cleanOrder({ ...form, place: "Scan2" }).order).then(async () => must((await orders("sha")).find((x) => x.id === so.id).scan?.model === scan.model, "lost")));
+  await no("an edit cannot change the scan record", d.sha.editOrder(t, so.id, cleanOrder({ ...form, scan: { ...scan, model: "other" } }).order));
+  await no("a scan record must be complete", d.sha.addOrder(t, { ...cleanOrder(form).order, scan: { model: "x" } }));
+  await yes("the scanned order is deleted", d.sha.deleteOrder(t, so.id));
+
   await yes("ash adds a name that hasn't joined", d.ash.addPerson(t, "Shafin"));
   const old = (await d.ash.teamMembers(t)).find((m) => m.name === "Shafin");
   await yes("naw claims it", d.naw.claimName(t, old.id));

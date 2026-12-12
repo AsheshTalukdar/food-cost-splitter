@@ -75,6 +75,16 @@ export function usesMember(o, id) {
   return o.refundTo === id || (o.payments || []).some((p) => p.member === id) || (o.items || []).some((it) => (it.people || []).includes(id));
 }
 
+// "gemini-4-hydrogen" becomes "Gemini 4 Hydrogen".
+export const modelName = (id) => String(id).split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+// Which model read an order's photos, and which ones were tried before it. Empty for orders typed by hand.
+export function scanNote(o) {
+  const s = o.scan;
+  if (!s) return "";
+  return "Scanned by: " + modelName(s.model) + " (" + s.photos + (s.photos === 1 ? " photo" : " photos") + ")"
+    + (s.failed.length ? ". Tried first, but couldn't read it: " + s.failed.map(modelName).join(", ") : "");
+}
+
 // Checks the form. Returns {error} or {order} ready to save.
 export function cleanOrder(f) {
   const items = f.items.filter((it) => num(it.price) || it.name.trim());
@@ -98,7 +108,7 @@ export function cleanOrder(f) {
   };
   const r = compute(order);
   if (!r) return { error: "The refund is larger than the amount paid. Check the numbers." };
-  return { order: { ...order, final: r.final, transfers: r.transfers } };
+  return { order: { ...order, final: r.final, transfers: r.transfers, ...(f.scan ? { scan: f.scan } : {}) } };
 }
 
 // The whole history as plain text, newest order first.
@@ -111,6 +121,7 @@ export function toText(team, orders, nameOf, savedOn) {
     return [o.date + (o.place ? "  " + o.place : ""),
       "Final bill: " + tk(r.final) + (r.refund ? " (paid " + tk(r.paid) + ", refund " + tk(r.refund) + " to " + nameOf(o.refundTo) + ")" : ""),
       "Paid by: " + o.payments.map((p) => nameOf(p.member) + " " + tk(p.amount)).join(", "),
+      ...(o.scan ? [scanNote(o)] : []),
       "", "Each person's cost:",
       ...r.shares.map((s) => "  " + nameOf(s.id) + ": " + tk(s.cost) + " (" + o.items.filter((it) => it.people.includes(s.id)).map((it) => it.name).join(", ") + ")"),
       ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => "  " + nameOf(d.from) + " to " + nameOf(d.to) + ": " + tk(d.amount) + ", " + (d.mark ? "paid" + (d.mark.method ? " by " + d.mark.method : "") : "NOT PAID"))] : [])].join("\r\n");

@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -560,6 +560,7 @@ function orderCard(o) {
       h("div", { class: "rows" }, r.shares.map((s) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameOf(s.id) }), h("small", { text: itemsOf(o, s.id) })), h("span", { class: "num", text: tk(s.cost) })))),
       bd,
       ds.length ? h("div", { class: "block" }, h("h3", { text: "Who pays whom" }), h("div", { class: "rows" }, ds.map((d) => debtRow(o, d, false)))) : h("p", { class: "empty", text: "Nobody owes anything on this order." }),
+      o.scan ? h("span", { class: "sub", text: scanNote(o) }) : null,
       h("div", { class: "actions" }, copyBtn("Copy summary", () => summaryText(o, r)),
         mayEdit ? btn("Edit", "small", () => openForm(o)) : null,
         mayEdit ? confirmBtn("del" + o.id, "Delete", "Tap again to delete", () => run(o.id, () => data.deleteOrder(state.teamId, o.id)), ui.busy[o.id]) : null)));
@@ -651,13 +652,14 @@ async function scan() {
   data.saveScanCount(day, used + 1).catch(console.error);
   let msg;
   try {
-    const d = await readPhotos(f.photos, askGemini, (n) => { if (state.form === f) { state.scan.msg = "That didn't work. Trying another model (attempt " + n + ")."; renderForm(); } });
+    const d = await readPhotos(f.photos, askGemini, (was, next) => { if (state.form === f) { state.scan.msg = modelName(was) + " couldn't read it. Trying " + modelName(next) + "."; renderForm(); } });
+    f.scan = d.scan;
     f.items = d.items.map((it) => ({ name: it.name, price: String(it.price), people: [] }));
     if (d.place && !f.place) f.place = d.place;
     if (d.date) f.date = d.date;
     if (d.paid && !num(f.payments[0].amount)) f.payments[0].amount = String(d.paid);
     if (d.refund) f.refundAmount = String(d.refund);
-    msg = "Found " + d.items.length + (d.items.length > 1 ? " portions" : " portion") + ". Check the prices and date, tap who ordered each, and choose who paid."
+    msg = scanNote(f) + ". Found " + d.items.length + (d.items.length > 1 ? " portions" : " portion") + ". Check the prices and date, tap who ordered each, and choose who paid."
       + (d.refund ? " More was paid than the total, so " + tk(d.refund) + " is entered as a refund." : "");
   } catch (e) { msg = e.message; }
   if (state.form !== f) return;

@@ -28,17 +28,19 @@ function portions(list) {
 
 export async function readPhotos(photos, ask, onRetry = () => {}) {
   let found = false;
+  const failed = [];
   for (let i = 0; i < MODELS.length; i++) {
-    if (i) onRetry(i + 1);
+    if (i) onRetry(MODELS[i - 1], MODELS[i]);
     try {
       const text = await ask(MODELS[i], PROMPT, photos, TIMEOUT_MS);
       const d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
       const items = portions(Array.isArray(d.items) ? d.items : []);
-      if (!items.length) { found = true; continue; }
+      if (!items.length) { found = true; failed.push(MODELS[i]); continue; }
       const total = num(d.total), paid = num(d.paid) || total;
       return { items, place: String(d.place || "").slice(0, 60), date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : "", paid,
-        refund: total && paid > total ? paid - total : 0, model: MODELS[i] };
-    } catch (e) { console.warn(MODELS[i] + " could not read the photos:", e.message); }
+        refund: total && paid > total ? paid - total : 0,
+        scan: { model: MODELS[i], photos: photos.length, failed } };
+    } catch (e) { failed.push(MODELS[i]); console.warn(MODELS[i] + " could not read the photos:", e.message); }
   }
   throw new Error(found ? "No items were found in the photos. Try a clearer photo, or type the items in."
     : "None of the models could read the photos right now. The free daily limit may be used up. Try again later, or type the items in.");
