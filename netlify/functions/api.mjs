@@ -1,4 +1,4 @@
-// Office Food Split - the whole backend in one Netlify Function.
+// DenaPaona - the whole backend in one Netlify Function.
 // Storage: Netlify Blobs. Several teams per site. Login: invite links and personal sign-in links, signed session token. Receipt reading: Gemini API.
 import { getStore } from "@netlify/blobs";
 import crypto from "node:crypto";

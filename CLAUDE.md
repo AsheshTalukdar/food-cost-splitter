@@ -1,6 +1,20 @@
-# Office Food Split
+# DenaPaona
 
 A bill splitter for daily office food orders, deployed on Netlify. Each person pays for what they ordered, and discounts, fees and refunds are shared in proportion. Receipt photos are read by the Gemini API. See README.md for setup and the user-facing behaviour.
+
+## Move to Firebase (in progress)
+
+The app is moving from Netlify to Firebase project `denapaona-app-0` on the free Spark plan, so there are no Cloud Functions and no server code. Until the new page is finished, everything below still describes the live Netlify version, so keep it working.
+
+- `firestore.rules`: all permissions, with the data layout described at the top. The page only hides buttons.
+- `firestore.indexes.json`: lets a person find their own teams with a collection group query on `access.uid`.
+- `web/firebase-config.js`: the public project config. Not a secret.
+- `tests/rules/`: rules tests. They need Java and `npm install` in that folder. Run `npm test` there after every change to the rules.
+- Orders store member ids, not names. `transfers` and `paid` are maps with the same `from_to` keys. A debt counts as paid only when `paid[key].amount` equals `transfers[key].amount`.
+- The page must recalculate transfers with `compute()` when it shows an order, because rules can't check the arithmetic.
+- Either the person who owes or the person owed can mark a payment. Methods: bKash (default), Cash, Bank, or none.
+- A site admin is a `siteAdmins/{uid}` document added by hand in the Firebase console.
+- Photo reading will use Firebase AI Logic (Gemini Developer API) in this order: `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
 
 ## Layout
 
@@ -8,6 +22,7 @@ A bill splitter for daily office food orders, deployed on Netlify. Each person p
 - `public/app.js`: the whole client, plain JavaScript with no build step and no framework. It renders with a small `h(tag, attrs, ...children)` helper and one `state` object. Each section has a `renderX()` function, and `renderAll()` redraws everything.
 - `netlify/functions/api.mjs`: the whole server, a single Netlify Function routed at `/api/*`.
 - `tests/`: Node tests that need no npm install, no network and no Netlify account.
+- `scripts/check-gemini.mjs`: checks the key in `.env` against each planned Gemini model, using any photos in the git-ignored `receipts/`.
 - `claude-artifact-version/index.html`: the separate, older version that runs as a Claude artifact page on claude.ai. It shares no data with the Netlify site. Leave it alone unless asked.
 
 ## Commands
@@ -28,6 +43,8 @@ A bill splitter for daily office food orders, deployed on Netlify. Each person p
 Check against the 16 Nov order in `tests/scan.test.mjs`: final bill Tk 1,206, with Nawaz 272, Shafin 238, Ahsan 150 and Ashesh 67, all paying Shamms.
 
 ## Data (Netlify Blobs, store `food-split`, strong consistency)
+
+The app was renamed from Office Food Split to DenaPaona. The store and localStorage keys keep the `food-split` name, because renaming them would lose the data and sign everyone out.
 
 - `users`: `[{id, ver, keyHash}]`. One per person, shared across teams. Changing `ver` signs that user out everywhere. `keyHash` is the HMAC of their personal sign-in link.
 - `teams`: `[{id, name, invite, members:[{id, userId, name, admin}]}]`. A member with an empty `userId` was added by name and hasn't joined yet.

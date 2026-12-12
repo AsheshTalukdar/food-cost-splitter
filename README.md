@@ -1,4 +1,4 @@
-# Office Food Split (Netlify + Gemini)
+# DenaPaona (Netlify + Gemini)
 
 A self-hosted version of the office food bill splitter. Nobody needs a Claude account, a password or a PIN. One site holds several teams. People join a team from its invite link.
 

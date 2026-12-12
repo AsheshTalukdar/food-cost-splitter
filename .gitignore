@@ -2,3 +2,7 @@ node_modules
 .netlify
 .env
 tests/.tmp
+
+receipts/
+*-debug.log
+.firebase/

@@ -508,7 +508,7 @@ function scanReceipt(file){
   });
 }
 function copySummary(o, btn){
-  var r = compute(o), lines = ["Food split, " + niceDate(o.date)];
+  var r = compute(o), lines = ["DenaPaona, " + niceDate(o.date)];
   if (o.place || r) lines.push((o.place ? o.place + " · " : "") + (r ? "Final bill " + tk(r.final) : ""));
   lines.push("");
   if (r) r.shares.forEach(function(s){ lines.push(s.name + " - " + itemsOf(o, s.name) + " - " + tk(s.cost)); });

@@ -1,0 +1,192 @@
+rules_version = '2';
+// Who can do what in DenaPaona. The page only hides buttons; these rules are the real permissions.
+//
+// siteAdmins/{uid}              added by hand in the Firebase console, never by the app
+// users/{uid}                   private profile
+// teamRequests/{uid}            a person's request for a new team, one at a time
+// invites/{code}                {teamId, teamName}
+// teams/{t}                     {name, invite, admins:[uid], archived, createdAt}
+// teams/{t}/members/{memberId}  {name, uid, active, bkash}   uid is "" until the person joins
+// teams/{t}/access/{uid}        {uid, memberId, code, joinedAt}   having this document means being in the team
+// teams/{t}/claims/{uid}        {memberId, createdAt}   "that name is me", waiting for a team admin
+// teams/{t}/orders/{id}         people are stored as memberIds, so a nickname can change freely
+//   transfers: {key: {from, to, amount}}    paid: {key: {amount, method, by, at}}
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function me() { return request.auth.uid; }
+    function isSiteAdmin() { return signedIn() && exists(/databases/$(db)/documents/siteAdmins/$(me())); }
+    function teamPath(t) { return /databases/$(db)/documents/teams/$(t); }
+    function accessPath(t, uid) { return /databases/$(db)/documents/teams/$(t)/access/$(uid); }
+    function memberPath(t, id) { return /databases/$(db)/documents/teams/$(t)/members/$(id); }
+    function isMember(t) { return signedIn() && exists(accessPath(t, me())); }
+    function isTeamAdmin(t) { return isMember(t) && me() in get(teamPath(t)).data.admins; }
+    function myMemberId(t) { return get(accessPath(t, me())).data.memberId; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function text(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+
+    match /siteAdmins/{uid} {
+      allow get: if signedIn() && uid == me();
+    }
+
+    match /users/{uid} {
+      allow get, delete: if signedIn() && uid == me();
+      allow create, update: if signedIn() && uid == me()
+        && request.resource.data.keys().hasOnly(['nickname', 'bkash', 'scanDay', 'scanCount', 'updatedAt'])
+        && text(request.resource.data.nickname, 1, 30)
+        && text(request.resource.data.get('bkash', ''), 0, 20);
+    }
+
+    match /teamRequests/{uid} {
+      allow get: if signedIn() && (uid == me() || isSiteAdmin());
+      allow list: if isSiteAdmin();
+      allow delete: if signedIn() && uid == me();
+      allow create, update: if signedIn() && uid == me()
+        && request.resource.data.keys().hasOnly(['name', 'teamName', 'status', 'createdAt'])
+        && text(request.resource.data.name, 1, 30)
+        && text(request.resource.data.teamName, 1, 30)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSiteAdmin()
+        && changed().hasOnly(['status', 'teamId'])
+        && request.resource.data.status in ['approved', 'rejected'];
+    }
+
+    // Knowing a code is what lets someone in, so codes can be opened one at a time but never listed.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if (isTeamAdmin(request.resource.data.teamId) || isSiteAdmin())
+        && code.size() >= 20
+        && request.resource.data.keys().hasOnly(['teamId', 'teamName'])
+        && getAfter(teamPath(request.resource.data.teamId)).data.invite == code;
+      allow delete: if isTeamAdmin(resource.data.teamId) || isSiteAdmin();
+    }
+
+    // Lets a person find their own teams.
+    match /{path=**}/access/{uid} {
+      allow list: if signedIn() && resource.data.uid == me();
+    }
+
+    match /teams/{t} {
+      function validTeam() {
+        let d = request.resource.data;
+        return text(d.name, 1, 30) && text(d.invite, 20, 80) && d.archived is bool
+          && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 60;
+      }
+      allow get: if isMember(t) || isSiteAdmin();
+      allow list: if isSiteAdmin();
+      allow create: if isSiteAdmin() && validTeam() && request.resource.data.archived == false
+        && request.resource.data.keys().hasOnly(['name', 'invite', 'admins', 'archived', 'createdAt']);
+      allow update: if validTeam() && (
+        (isTeamAdmin(t) && changed().hasOnly(['name', 'invite', 'admins']))
+        || (isSiteAdmin() && changed().hasOnly(['admins', 'archived'])));
+
+      match /access/{uid} {
+        allow get, list: if isMember(t) || isSiteAdmin();
+        // Joining: a valid invite, and a member entry that belongs to the same Google account.
+        allow create: if signedIn() && uid == me()
+          && request.resource.data.keys().hasOnly(['uid', 'memberId', 'code', 'joinedAt'])
+          && request.resource.data.uid == uid
+          && request.resource.data.joinedAt == request.time
+          && get(teamPath(t)).data.invite == request.resource.data.code
+          && get(teamPath(t)).data.archived == false
+          && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
+        // Approving a request: the site admin puts the first person into a brand new team only.
+        allow create: if isSiteAdmin() && !exists(teamPath(t))
+          && request.resource.data.uid == uid
+          && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
+        // Confirming a claim moves the person onto the name they claimed.
+        allow update: if isTeamAdmin(t) && changed().hasOnly(['memberId'])
+          && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
+        // Admins must hand over first, so a team always keeps an admin.
+        allow delete: if isSiteAdmin()
+          || ((isTeamAdmin(t) || (signedIn() && uid == me())) && !(uid in getAfter(teamPath(t)).data.admins));
+      }
+
+      match /members/{id} {
+        function validMember() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['name', 'uid', 'active', 'bkash'])
+            && text(d.name, 1, 30) && d.uid is string && d.active is bool && text(d.get('bkash', ''), 0, 20);
+        }
+        allow get, list: if isMember(t) || isSiteAdmin();
+        allow create: if validMember() && (
+          (isTeamAdmin(t) && request.resource.data.uid == '' && request.resource.data.get('bkash', '') == '')
+          || (signedIn() && id == me() && request.resource.data.uid == me() && existsAfter(accessPath(t, me())))
+          || (isSiteAdmin() && !exists(teamPath(t))));
+        // Your own name and bKash number.
+        allow update: if signedIn() && validMember() && resource.data.uid == me()
+          && (isMember(t) || existsAfter(accessPath(t, me())))
+          && changed().hasOnly(['name', 'active', 'bkash']);
+        // Team admins can fix names and deactivate people, but never touch a bKash number.
+        // They can attach a Google account only to an unused name, and only when that person asked for it.
+        allow update: if isTeamAdmin(t) && validMember()
+          && changed().hasOnly(['name', 'active', 'uid'])
+          && (request.resource.data.uid == resource.data.uid
+            || (resource.data.uid == ''
+              && get(/databases/$(db)/documents/teams/$(t)/claims/$(request.resource.data.uid)).data.memberId == id));
+      }
+
+      match /claims/{uid} {
+        allow get: if signedIn() && (uid == me() || isTeamAdmin(t));
+        allow list: if isTeamAdmin(t);
+        allow create, update: if isMember(t) && uid == me()
+          && request.resource.data.keys().hasOnly(['memberId', 'createdAt'])
+          && get(memberPath(t, request.resource.data.memberId)).data.uid == '';
+        allow delete: if (signedIn() && uid == me()) || isTeamAdmin(t);
+      }
+
+      match /orders/{id} {
+        function validOrder() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['date', 'place', 'items', 'payments', 'refundAmount', 'refundTo', 'final',
+              'transfers', 'paid', 'lastMark', 'createdBy', 'createdAt', 'updatedAt'])
+            && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && text(d.place, 0, 60)
+            && d.items is list && d.items.size() >= 1 && d.items.size() <= 100
+            && d.payments is list && d.payments.size() >= 1 && d.payments.size() <= 20
+            && d.refundAmount is int && d.refundAmount >= 0 && d.refundTo is string
+            && d.final is int && d.final >= 0
+            && d.transfers is map && d.paid is map && d.lastMark is string
+            && d.updatedAt == request.time;
+        }
+        // Marking one payment paid or unpaid: only the person who owes it or the person who is owed.
+        function validMark() {
+          let d = request.resource.data;
+          let k = d.lastMark;
+          let mine = myMemberId(t);
+          return changed().hasOnly(['paid', 'lastMark', 'updatedAt'])
+            && d.updatedAt == request.time
+            && k in d.transfers
+            && (d.transfers[k].from == mine || d.transfers[k].to == mine)
+            && d.paid.diff(resource.data.paid).affectedKeys().hasOnly([k])
+            && (!(k in d.paid) || (
+              d.paid[k].keys().hasOnly(['amount', 'method', 'by', 'at'])
+              && d.paid[k].amount == d.transfers[k].amount
+              && d.paid[k].method in ['', 'bKash', 'Cash', 'Bank']
+              && d.paid[k].by == mine
+              && d.paid[k].at == request.time));
+        }
+        // Editing can drop a paid mark, because the amount changed, but can never add or alter one.
+        function keepsPaidHonest() {
+          let diff = request.resource.data.paid.diff(resource.data.paid);
+          return diff.addedKeys().size() == 0 && diff.changedKeys().size() == 0;
+        }
+        allow get, list: if isMember(t);
+        allow create: if isMember(t) && validOrder()
+          && request.resource.data.createdBy == me()
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.paid.size() == 0;
+        allow update: if isMember(t) && (resource.data.createdBy == me() || isTeamAdmin(t)) && validOrder()
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && keepsPaidHonest();
+        allow update: if isMember(t) && validMark();
+        allow delete: if isMember(t) && (resource.data.createdBy == me() || isTeamAdmin(t));
+      }
+    }
+  }
+}
