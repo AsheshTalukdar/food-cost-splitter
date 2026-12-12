@@ -12,15 +12,15 @@ const PAGE = 200;
 const VIEWS = ["profile", "find", "new", "site"];
 const viewFromHash = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
 const blank = () => ({
-  user: null, profile: undefined, isSite: false, teams: null, names: {}, request: null, invite: null, summaries: {}, view: viewFromHash(),
+  user: null, profile: undefined, isSite: false, teams: null, docs: {}, request: null, invite: null, summaries: {}, view: viewFromHash(),
   directory: null, joinBy: {},
   teamId: "", team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null,
-  form: null, scan: { busy: false, msg: "" }, site: { teams: [], requests: [] },
+  form: null, scan: { busy: false, msg: "" }, site: { teams: [], requests: [], deleted: [] },
 });
 let state = { status: "loading", ...blank() };
 let data = null;
 const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {} };
-let userStops = [], teamStops = [], joinStops = {};
+let userStops = [], teamStops = [], joinStops = {}, docStops = {};
 
 /* ---------- small helpers ---------- */
 function h(tag, attrs, ...children) {
@@ -111,7 +111,7 @@ const failed = (e) => { ui.message = explain(e); renderNotice(); };
 const stopAll = (list) => { list.forEach((s) => s()); list.length = 0; };
 function start(user) {
   stopAll(teamStops); stopAll(userStops);
-  Object.values(joinStops).forEach((s) => s()); joinStops = {};
+  Object.values({ ...joinStops, ...docStops }).forEach((s) => s()); joinStops = {}; docStops = {};
   if (!user && VIEWS.includes(location.hash.slice(1))) history.replaceState(null, "", location.pathname);
   state = { status: user ? "loading" : "out", ...blank(), user };
   ui.drafts = {}; ui.confirm = ""; ui.message = ""; ui.note = "";
@@ -128,6 +128,7 @@ function start(user) {
     state.isSite = true;
     userStops.push(
       data.watchAllTeams((l) => { state.site.teams = l.sort((a, b) => a.name.localeCompare(b.name)); renderSite(); renderBar(); if (!checked) { checked = true; data.listMissing(l).catch(console.error); } }, failed),
+      data.watchDeleted((l) => { state.site.deleted = l; renderSite(); }, failed),
       data.watchRequests((l) => { state.site.requests = l; renderSite(); renderBar(); }, failed));
     renderAll();
   }, failed);
@@ -138,7 +139,7 @@ function watchMyTeams(user) {
   const begin = () => {
     stop = data.watchMyTeams((l) => {
       if (waiting) { waiting = false; ui.note = ""; }
-      state.teams = l; pickTeam(); settle();
+      state.teams = l; watchDocs(); pickTeam(); settle();
     }, (e) => {
       if (state.user !== user) return;
       if (!String(e.code).includes("failed-precondition")) return failed(e);
@@ -152,13 +153,42 @@ function watchMyTeams(user) {
   return () => { clearTimeout(timer); stop(); };
 }
 function settle() {
-  if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) { checkInvite(); if (!state.teams.length || state.view === "find") loadDirectory(); } }
+  if (state.profile !== undefined && state.teams && docsReady()) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) { checkInvite(); if (!openTeams().length || state.view === "find") loadDirectory(); } }
   renderAll();
 }
+const isArchived = (id) => !!state.docs[id]?.archived;
+const openTeams = () => (state.teams || []).filter((t) => state.docs[t.teamId] && !isArchived(t.teamId));
+const docsReady = () => state.teams.every((t) => t.teamId in state.docs);
+// Follows every team I'm in, so archiving or bringing one back shows up at once.
+function watchDocs() {
+  for (const id of Object.keys(docStops)) if (!state.teams.some((t) => t.teamId === id)) { docStops[id](); delete docStops[id]; delete state.docs[id]; }
+  for (const { teamId: id } of state.teams) if (!docStops[id]) followDoc(id, 5);
+}
+function followDoc(id, tries) {
+  let timer = 0;
+  const stop = data.watchTeam(id, (t) => {
+    const back = isArchived(id) && t && !t.archived;
+    state.docs[id] = t;
+    if (back) delete state.summaries[id];
+    if (t && !t.archived && t.admins.includes(state.user.uid)) watchJoining(id);
+    else if (joinStops[id]) { joinStops[id](); delete joinStops[id]; delete state.joinBy[id]; }
+    pickTeam(); settle();
+  }, () => {
+    // Just after joining, this can run a moment before the team lets me in.
+    if (!(id in state.docs)) state.docs[id] = null;
+    if (tries) timer = setTimeout(() => followDoc(id, tries - 1), 1500);
+    settle();
+  });
+  docStops[id] = () => { clearTimeout(timer); stop(); };
+}
 function pickTeam() {
-  const want = [state.teamId, store("", TEAM_KEY)].find((id) => state.teams.some((t) => t.teamId === id)) || state.teams[0]?.teamId || "";
-  if (want !== state.teamId) openTeam(want);
-  for (const { teamId } of state.teams) if (!state.names[teamId]) data.teamInfo(teamId).then((i) => { state.names[teamId] = i.name; if (i.admin) watchJoining(teamId); renderAccount(); }, () => {});
+  const mine = (id) => state.teams.some((t) => t.teamId === id) && !isArchived(id);
+  if (!mine(state.teamId)) {
+    if (!docsReady()) { if (state.teamId) openTeam(""); return; }
+    const want = mine(store("", TEAM_KEY)) ? store("", TEAM_KEY) : openTeams()[0]?.teamId || "";
+    if (want !== state.teamId) openTeam(want);
+    if (!want && !state.directory && state.status === "ready") loadDirectory();
+  }
 }
 // An admin of several teams hears about join requests in all of them, not only the open one.
 function watchJoining(id) {
@@ -178,7 +208,6 @@ function openTeam(id) {
   teamStops.push(
     data.watchTeam(id, (t) => {
       state.team = t;
-      if (t) state.names[id] = t.name;
       if (t && amAdmin() && !watchingClaims) { watchingClaims = true; teamStops.push(data.watchClaims(id, (c) => { state.claims = c; renderPeople(); }, quiet)); watchJoining(id); }
       renderAll();
     }, quiet),
@@ -213,7 +242,7 @@ async function checkInvite(auto) {
   try {
     const i = await data.openInvite(code);
     if (!i) { store("tab", INVITE_KEY, ""); ui.message = "This invite link no longer works. Ask your team admin for a new one."; }
-    else if (state.teams.some((t) => t.teamId === i.teamId)) { store("tab", INVITE_KEY, ""); openTeam(i.teamId); }
+    else if (state.teams.some((t) => t.teamId === i.teamId)) { store("tab", INVITE_KEY, ""); if (isArchived(i.teamId)) ui.message = i.teamName + " is archived. See your profile."; else openTeam(i.teamId); }
     else if (auto) { await joinByInvite({ ...i, code }); }
     else state.invite = { ...i, code };
   } catch (e) { ui.message = explain(e); }
@@ -322,14 +351,15 @@ function go(view) {
   if (view !== state.view) history.pushState(null, "", view === "home" ? location.pathname : "#" + view);
   setView(view);
 }
-const teamLabel = (id) => state.names[id] || "…";
+const teamLabel = (id) => state.docs[id]?.name || "…";
+const backAsks = () => state.site.teams.filter((t) => t.archived && !t.deleting && t.askBack?.status === "pending");
 const signedIn = () => state.status === "ready" && !!state.profile;
 function renderBar() {
   if (!signedIn()) {
     $("menu").close();
     return draw("bar", h("div", {}, h("h1", { text: "DenaPaona" }), h("p", { class: "sub", text: "Each person pays for what they ordered, with discounts, fees and refunds shared in proportion." })));
   }
-  const waiting = (id) => (state.joinBy[id] || []).length, joining = state.teams.reduce((n, t) => n + waiting(t.teamId), 0), asks = state.site.requests.length;
+  const waiting = (id) => (state.joinBy[id] || []).length, joining = state.teams.reduce((n, t) => n + waiting(t.teamId), 0), asks = state.site.requests.length + backAsks().length;
   draw("bar",
     h("button", { type: "button", id: "burger", class: "burger", "aria-label": joining + asks ? "Open menu, requests waiting" : "Open menu", "aria-haspopup": "dialog", on: { click: () => $("menu").showModal() } },
       h("i"), h("i"), h("i"), joining + asks ? h("span", { class: "dot" }) : null),
@@ -340,8 +370,8 @@ function renderBar() {
   draw("menu-body",
     h("div", { class: "head" }, h("div", {}, h("strong", { text: state.profile.nickname }), h("div", { class: "sub", style: "overflow-wrap:anywhere", text: state.user.email || "" })),
       btn("×", "small", () => $("menu").close(), { "aria-label": "Close menu" })),
-    state.teams.length ? h("span", { class: "sub", text: "Your teams" }) : item("Home", "home"),
-    state.teams.map((t) => fill(btn("", "item", () => { if (t.teamId !== state.teamId) openTeam(t.teamId); go("home"); },
+    openTeams().length ? h("span", { class: "sub", text: "Your teams" }) : item("Home", "home"),
+    openTeams().map((t) => fill(btn("", "item", () => { if (t.teamId !== state.teamId) openTeam(t.teamId); go("home"); },
       { "aria-current": state.view === "home" && t.teamId === state.teamId ? "page" : null }), teamLabel(t.teamId), waiting(t.teamId))),
     h("hr"), item("Profile", "profile"), item("Find a team", "find"), item("New team", "new"),
     state.isSite ? item("Site admin", "site", asks) : null,
@@ -357,7 +387,21 @@ async function loadSummary(id) {
   delete ui.busy["sum" + id];
   if (state.view === "profile") renderAccount();
 }
+// Nothing but this message is readable in an archived team.
+function archivedTeam(teamId) {
+  const t = state.docs[teamId], admin = t.admins.includes(state.user.uid), ask = t.askBack?.status;
+  const wrap = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: t.name }), h("span", { class: "pill unpaid", text: "Archived" })),
+    h("div", { class: "body" },
+      h("p", { text: "This team is archived. Its history is kept, but new orders are off. " + (admin ? "You can ask the site admin to unarchive it." : "Please ask your team admin to get it unarchived.") }),
+      ask === "pending" ? h("span", { class: "sub", text: t.askBack.name + " asked the site admin to unarchive it. Waiting for an answer." }) : null,
+      ask === "declined" ? h("span", { class: "sub", text: "The site admin decided to keep it archived." }) : null,
+      admin && ask !== "pending" ? h("div", {}, btn(ask ? "Ask again" : "Ask to unarchive", "small primary", () => run("people", () => data.askBack(teamId, state.profile.nickname), () => { ui.note = "Your request was sent to the site admin."; }), { disabled: ui.busy.people })) : null));
+  wrap.open = !!ui.open["p" + teamId];
+  wrap.addEventListener("toggle", () => { ui.open["p" + teamId] = wrap.open; });
+  return wrap;
+}
 function joinedTeam({ teamId, memberId }) {
+  if (isArchived(teamId)) return archivedTeam(teamId);
   const live = teamId === state.teamId && state.team && state.orders;
   const s = live ? { team: state.team, orders: state.orders, members: state.members } : state.summaries[teamId];
   const body = h("div", { class: "body" });
@@ -424,7 +468,8 @@ function renderAccount() {
   if (state.status === "loading") return draw("account");
   if (state.status === "out") return draw("account", signInCard());
   if (!state.profile) return draw("account", profileCard(), h("div", { class: "actions", style: "margin-top:12px" }, btn("Use another account", "small", () => run("signout", signOutUser))));
-  const page = home ? [state.invite && inviteCard(), !state.teams.length && findBox(), (!state.teams.length || state.request?.status === "pending") && requestBox(), joiningBox()]
+  const page = home ? [state.invite && inviteCard(), state.teams.length && docsReady() && !openTeams().length && h("div", { class: "card" }, h("h2", { text: state.teams.length > 1 ? "Your teams are archived" : "Your team is archived" }),
+      h("p", { class: "sub", text: "Open your profile to see what you can do." }), h("div", {}, btn("Open profile", "primary", () => go("profile")))), !openTeams().length && findBox(), (!openTeams().length || state.request?.status === "pending") && requestBox(), joiningBox()]
     : state.view === "profile" ? profilePage()
     : state.view === "find" ? [backBtn(), findBox()]
     : state.view === "new" ? [backBtn(), requestBox()]
@@ -436,7 +481,6 @@ function renderNotice() {
   draw("notice",
     state.status === "loading" && !ui.note ? h("div", { class: "notice", role: "status", text: "Loading…" }) : null,
     ui.note ? h("div", { class: "notice", role: "status", text: ui.note }) : null,
-    state.team?.archived ? h("div", { class: "notice", role: "status", text: "This team is archived. Its history is kept, but new orders are off." }) : null,
     ui.message ? h("div", { class: "notice err", role: "alert", text: ui.message }) : null);
 }
 
@@ -709,18 +753,47 @@ function renderPeople() {
 }
 
 /* ---------- site admin ---------- */
+function fold(key, title, ...children) {
+  const d = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: title })), h("div", { class: "body" }, children));
+  d.open = !!ui.open[key];
+  d.addEventListener("toggle", () => { ui.open[key] = d.open; });
+  return d;
+}
 function renderSite() {
   if (!state.isSite || state.view !== "site" || state.status !== "ready" || !state.profile) return draw("site");
-  const busy = !!ui.busy.site, act = (work) => run("site", work), { requests, teams } = state.site;
+  const busy = !!ui.busy.site, act = (work, note) => run("site", work, () => { ui.note = note || ""; });
+  const { requests, teams, deleted } = state.site, back = backAsks();
+  const live = teams.filter((t) => !t.archived), kept = teams.filter((t) => t.archived && !t.deleting), half = teams.filter((t) => t.deleting);
+  const none = (text) => h("p", { class: "empty", text });
+  const archive = (t, on) => act(() => data.setArchived(t, on), t.name + (on ? " is archived. Its members can't open it now." : " is active again."));
+  // Deleting can't be undone, so it asks for the team's name.
+  const askDelete = (t) => {
+    const go = btn("Delete forever", "small danger", () => act(() => data.deleteTeam(t), t.name + " and its history were deleted."), { disabled: true });
+    const box = draft("del-" + t.id, "", { placeholder: t.name });
+    const check = () => { go.disabled = busy || box.value.trim() !== t.name; };
+    box.addEventListener("input", check); check();
+    return h("div", { class: "block" }, h("strong", { text: "Delete " + t.name + " forever?" }),
+      h("span", { class: "sub", text: "Every order, payment and member of this team will be erased. Nobody can bring it back. To keep a copy, someone in the team must first use Download as text." }),
+      h("label", { for: "del-" + t.id }, "Type the team's name to confirm", box),
+      h("div", { class: "actions" }, go, btn("Cancel", "small", () => { ui.open.del = ""; delete ui.drafts["del-" + t.id]; renderSite(); })));
+  };
+  const row = (t, sub, ...buttons) => [h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name }), h("small", { text: sub })), h("div", { class: "end" }, buttons)), ui.open.del === t.id ? askDelete(t) : null];
+  const del = (t) => btn("Delete", "small danger", () => { ui.open.del = t.id; renderSite(); $("del-" + t.id)?.focus(); }, { disabled: busy });
   draw("site", h("div", { class: "page" }, h("div", { class: "card" }, h("h2", { text: "Site admin" }),
     h("p", { class: "sub", text: "Only you see this. You can see every team's name, but not its orders unless you're in it." }),
-    h("h3", { text: "Team requests (" + requests.length + ")" }),
-    requests.length ? requests.map((r) => h("div", { class: "block" }, h("strong", { text: r.teamName }), h("span", { class: "sub", text: "Asked by " + r.name }),
-      h("div", { class: "actions" }, btn("Approve", "small primary", () => act(() => data.createTeam(r.teamName, r.id, r.name, true)), { disabled: busy }), btn("Reject", "small", () => act(() => data.rejectRequest(r.id)), { disabled: busy }))))
-      : h("p", { class: "empty", text: "No requests waiting." }),
-    h("h3", { text: "Teams (" + teams.length + ")" }),
-    teams.length ? h("div", { class: "rows" }, teams.map((t) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name }), h("small", { text: t.archived ? "Archived" : "Active" })),
-      t.archived ? btn("Restore", "small", () => act(() => data.setArchived(t, false)), { disabled: busy }) : confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => act(() => data.setArchived(t, true)), busy)))) : h("p", { class: "empty", text: "No teams yet." }))));
+    h("h3", { text: "Requests (" + (requests.length + back.length) + ")" }),
+    requests.map((r) => h("div", { class: "block" }, h("strong", { text: "New team: " + r.teamName }), h("span", { class: "sub", text: "Asked by " + r.name }),
+      h("div", { class: "actions" }, btn("Approve", "small primary", () => act(() => data.createTeam(r.teamName, r.id, r.name, true)), { disabled: busy }), btn("Reject", "small", () => act(() => data.rejectRequest(r.id)), { disabled: busy })))),
+    back.map((t) => h("div", { class: "block" }, h("strong", { text: "Unarchive: " + t.name }), h("span", { class: "sub", text: "Asked by " + t.askBack.name }),
+      h("div", { class: "actions" }, btn("Unarchive", "small primary", () => archive(t, false), { disabled: busy }), btn("Keep archived", "small", () => act(() => data.declineBack(t.id)), { disabled: busy })))),
+    requests.length + back.length ? null : none("No requests waiting."),
+    fold("siteLive", "Active teams (" + live.length + ")", live.length ? h("div", { class: "rows" }, live.flatMap((t) => row(t, "Active", confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => archive(t, true), busy), del(t)))) : none("No active teams.")),
+    fold("siteKept", "Archived teams (" + kept.length + ")", kept.length ? h("div", { class: "rows" }, kept.flatMap((t) => row(t, "Archived, history kept", btn("Unarchive", "small", () => archive(t, false), { disabled: busy }), del(t)))) : none("No archived teams.")),
+    fold("siteGone", "Deleted teams (" + deleted.length + ")", deleted.length ? h("div", { class: "rows" }, deleted.map((t) => {
+      const left = half.find((x) => x.id === t.id);
+      return h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name }), h("small", { text: left ? "Not finished: some of its data is still there" : "Deleted " + niceDate(isoDay(t.deletedAt.toDate())) })),
+        left ? btn(busy ? "Deleting…" : "Finish deleting", "small danger", () => act(() => data.deleteTeam(left), t.name + " and its history were deleted."), { disabled: busy }) : null);
+    })) : none("No deleted teams.")))));
 }
 
 function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); renderSite(); }

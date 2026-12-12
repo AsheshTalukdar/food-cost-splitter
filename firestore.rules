@@ -6,7 +6,11 @@ rules_version = '2';
 // teamRequests/{uid}            a person's request for a new team, one at a time
 // invites/{code}                {teamId, teamName}
 // directory/{t}                 {name}   team names any signed-in person can see, so they can ask to join
-// teams/{t}                     {name, invite, admins:[uid], owner, archived, createdAt}
+// deletedTeams/{t}              {name, deletedAt}   all that's left of a team that was deleted for good
+// teams/{t}                     {name, invite, admins:[uid], owner, archived, askBack:{status, name}, deleting, createdAt}
+//   Archived: people in the team can read this document and nothing else in the team.
+//   askBack: a team admin asked the site admin to unarchive. status is pending or declined.
+//   deleting: set once and never taken back. The site admin's page then removes everything in the team.
 //   The owner is who the team was made for. Teams from before this field count their first admin as owner.
 // teams/{t}/members/{memberId}  {name, uid, active, bkash}   uid is "" until the person joins
 // teams/{t}/access/{uid}        {uid, memberId, code, joinedAt}   having this document means being in the team
@@ -27,6 +31,12 @@ service cloud.firestore {
     function memberPath(t, id) { return /databases/$(db)/documents/teams/$(t)/members/$(id); }
     function isMember(t) { return signedIn() && exists(accessPath(t, me())); }
     function isTeamAdmin(t) { return isMember(t) && me() in get(teamPath(t)).data.admins; }
+    // In the team, and the team isn't archived. Everything inside a team needs this.
+    function isOpen(t) { return get(teamPath(t)).data.archived == false; }
+    function isIn(t) { return isMember(t) && isOpen(t); }
+    function isAdminIn(t) { return isTeamAdmin(t) && isOpen(t); }
+    // Only a team being deleted lets the site admin at its contents, because the page must list what it removes.
+    function isWiping(t) { return isSiteAdmin() && get(teamPath(t)).data.get('deleting', false) == true; }
     function myMemberId(t) { return get(accessPath(t, me())).data.memberId; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function text(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
@@ -68,6 +78,15 @@ service cloud.firestore {
       allow delete: if isTeamAdmin(resource.data.teamId) || isSiteAdmin();
     }
 
+    match /deletedTeams/{t} {
+      allow get, list: if isSiteAdmin();
+      allow create: if isSiteAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'deletedAt'])
+        && request.resource.data.name == get(teamPath(t)).data.name
+        && request.resource.data.deletedAt == request.time
+        && getAfter(teamPath(t)).data.get('deleting', false) == true;
+    }
+
     // Only the name is listed. The team itself, with its invite code, stays private.
     match /directory/{t} {
       allow get, list: if signedIn();
@@ -102,12 +121,20 @@ service cloud.firestore {
       allow list: if isSiteAdmin();
       allow create: if isSiteAdmin() && validTeam() && request.resource.data.archived == false
         && request.resource.data.keys().hasOnly(['name', 'invite', 'admins', 'owner', 'archived', 'createdAt']);
-      allow update: if validTeam() && (
-        (isTeamAdmin(t) && changed().hasOnly(['name', 'invite', 'admins', 'owner']) && fairAdminChange())
-        || (isSiteAdmin() && changed().hasOnly(['admins', 'owner', 'archived'])));
+      function validAsk() {
+        let a = request.resource.data.askBack;
+        return a.keys().hasOnly(['status', 'name']) && a.status == 'pending' && text(a.name, 1, 30);
+      }
+      allow update: if validTeam() && resource.data.get('deleting', false) == false && (
+        (isTeamAdmin(t) && resource.data.archived == false && changed().hasOnly(['name', 'invite', 'admins', 'owner']) && fairAdminChange())
+        || (isTeamAdmin(t) && resource.data.archived == true && changed().hasOnly(['askBack']) && validAsk())
+        || (isSiteAdmin() && changed().hasOnly(['admins', 'owner', 'archived', 'askBack']))
+        || (isSiteAdmin() && changed().hasOnly(['archived', 'deleting'])
+          && request.resource.data.archived == true && request.resource.data.deleting == true));
+      allow delete: if isSiteAdmin() && resource.data.get('deleting', false) == true;
 
       match /access/{uid} {
-        allow get, list: if isMember(t) || isSiteAdmin();
+        allow get, list: if isIn(t) || isSiteAdmin();
         // Joining: a valid invite, and a member entry that belongs to the same Google account.
         allow create: if signedIn() && uid == me()
           && request.resource.data.keys().hasOnly(['uid', 'memberId', 'code', 'joinedAt'])
@@ -121,17 +148,17 @@ service cloud.firestore {
           && request.resource.data.uid == uid
           && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
         // Accepting someone who asked to join.
-        allow create: if isTeamAdmin(t) && asked(uid)
+        allow create: if isAdminIn(t) && asked(uid)
           && request.resource.data.keys().hasOnly(['uid', 'memberId', 'code', 'joinedAt'])
           && request.resource.data.uid == uid
           && request.resource.data.joinedAt == request.time
           && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
         // Confirming a claim moves the person onto the name they claimed.
-        allow update: if isTeamAdmin(t) && changed().hasOnly(['memberId'])
+        allow update: if isAdminIn(t) && changed().hasOnly(['memberId'])
           && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
         // Admins must hand over first, so a team always keeps an admin.
         allow delete: if isSiteAdmin()
-          || ((isTeamAdmin(t) || (signedIn() && uid == me())) && !(uid in getAfter(teamPath(t)).data.admins));
+          || ((isAdminIn(t) || (signedIn() && uid == me())) && !(uid in getAfter(teamPath(t)).data.admins));
       }
 
       match /members/{id} {
@@ -140,11 +167,11 @@ service cloud.firestore {
           return d.keys().hasOnly(['name', 'uid', 'active', 'bkash'])
             && text(d.name, 1, 30) && d.uid is string && d.active is bool && text(d.get('bkash', ''), 0, 20);
         }
-        allow get, list: if isMember(t) || isSiteAdmin();
+        allow get, list: if isIn(t) || isSiteAdmin();
         allow create: if validMember() && (
-          (isTeamAdmin(t) && request.resource.data.uid == '' && request.resource.data.get('bkash', '') == '')
+          (isAdminIn(t) && request.resource.data.uid == '' && request.resource.data.get('bkash', '') == '')
           || (signedIn() && id == me() && request.resource.data.uid == me() && existsAfter(accessPath(t, me())))
-          || (isTeamAdmin(t) && id == request.resource.data.uid && asked(id) && request.resource.data.get('bkash', '') == '')
+          || (isAdminIn(t) && id == request.resource.data.uid && asked(id) && request.resource.data.get('bkash', '') == '')
           || (isSiteAdmin() && !exists(teamPath(t))));
         // Your own name and bKash number.
         allow update: if signedIn() && validMember() && resource.data.uid == me()
@@ -152,7 +179,7 @@ service cloud.firestore {
           && changed().hasOnly(['name', 'active', 'bkash']);
         // Team admins can fix names and deactivate people, but never touch a bKash number.
         // They can attach a Google account only to an unused name, and only when that person asked for it.
-        allow update: if isTeamAdmin(t) && validMember()
+        allow update: if isAdminIn(t) && validMember()
           && changed().hasOnly(['name', 'active', 'uid'])
           // An admin's own entry can't be changed by other admins, except to finish a claim they made.
           && (resource.data.uid == '' || resource.data.uid == me() || !(resource.data.uid in getAfter(teamPath(t)).data.admins)
@@ -160,26 +187,27 @@ service cloud.firestore {
           && (request.resource.data.uid == resource.data.uid
             || (resource.data.uid == ''
               && get(/databases/$(db)/documents/teams/$(t)/claims/$(request.resource.data.uid)).data.memberId == id));
+        allow delete: if isWiping(t);
       }
 
       match /joinRequests/{uid} {
-        allow get: if signedIn() && (uid == me() || isTeamAdmin(t));
-        allow list: if isTeamAdmin(t);
+        allow get: if signedIn() && (uid == me() || isAdminIn(t));
+        allow list: if isAdminIn(t) || isWiping(t);
         allow create, update: if signedIn() && uid == me() && !isMember(t)
           && get(teamPath(t)).data.archived == false
           && request.resource.data.keys().hasOnly(['name', 'createdAt'])
           && text(request.resource.data.name, 1, 30)
           && request.resource.data.createdAt == request.time;
-        allow delete: if (signedIn() && uid == me()) || isTeamAdmin(t);
+        allow delete: if (signedIn() && uid == me()) || isAdminIn(t) || isWiping(t);
       }
 
       match /claims/{uid} {
-        allow get: if signedIn() && (uid == me() || isTeamAdmin(t));
-        allow list: if isTeamAdmin(t);
-        allow create, update: if isMember(t) && uid == me()
+        allow get: if signedIn() && (uid == me() || isAdminIn(t));
+        allow list: if isAdminIn(t) || isWiping(t);
+        allow create, update: if isIn(t) && uid == me()
           && request.resource.data.keys().hasOnly(['memberId', 'createdAt'])
           && get(memberPath(t, request.resource.data.memberId)).data.uid == '';
-        allow delete: if (signedIn() && uid == me()) || isTeamAdmin(t);
+        allow delete: if (signedIn() && uid == me()) || isAdminIn(t) || isWiping(t);
       }
 
       match /orders/{id} {
@@ -218,17 +246,18 @@ service cloud.firestore {
           let diff = request.resource.data.paid.diff(resource.data.paid);
           return diff.addedKeys().size() == 0 && diff.changedKeys().size() == 0;
         }
-        allow get, list: if isMember(t);
-        allow create: if isMember(t) && validOrder()
+        allow get, list: if isIn(t) || isWiping(t);
+        allow delete: if isWiping(t);
+        allow create: if isIn(t) && validOrder()
           && request.resource.data.createdBy == me()
           && request.resource.data.createdAt == request.time
           && request.resource.data.paid.size() == 0;
-        allow update: if isMember(t) && (resource.data.createdBy == me() || isTeamAdmin(t)) && validOrder()
+        allow update: if isIn(t) && (resource.data.createdBy == me() || isAdminIn(t)) && validOrder()
           && request.resource.data.createdBy == resource.data.createdBy
           && request.resource.data.createdAt == resource.data.createdAt
           && keepsPaidHonest();
-        allow update: if isMember(t) && validMark();
-        allow delete: if isMember(t) && (resource.data.createdBy == me() || isTeamAdmin(t));
+        allow update: if isIn(t) && validMark();
+        allow delete: if isIn(t) && (resource.data.createdBy == me() || isAdminIn(t));
       }
     }
   }

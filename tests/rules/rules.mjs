@@ -127,7 +127,7 @@ await no("an archived team cannot be joined", join(sha, "two", CODE2, "sha", "Sh
 
 await env.clearFirestore();
 await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "siteAdmins/boss"), { name: "Boss" }));
-await (await import("./data.mjs")).default({ as, yes, no });
+await (await import("./data.mjs")).default({ as, yes, no, env });
 
 await env.cleanup();
 // On Windows the Firebase CLI can leave the emulator running, which blocks the port for the next run.

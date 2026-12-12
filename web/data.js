@@ -24,10 +24,10 @@ export function makeData(fs, db, user) {
     watchJoinRequests: (t, cb, err) => onSnapshot(collection(db, "teams", t, "joinRequests"), (s) => cb(rows(s)), err),
     watchMyClaim: (t, cb, err) => onSnapshot(at("teams", t, "claims", uid), (s) => cb(s.data() || null), err),
     watchAllTeams: (cb, err) => onSnapshot(collection(db, "teams"), (s) => cb(rows(s)), err),
+    watchDeleted: (cb, err) => onSnapshot(query(collection(db, "deletedTeams"), orderBy("deletedAt", "desc")), (s) => cb(rows(s)), err),
     watchRequests: (cb, err) => onSnapshot(query(collection(db, "teamRequests"), where("status", "==", "pending")), (s) => cb(rows(s)), err),
 
     isSiteAdmin: async () => (await getDoc(at("siteAdmins", uid))).exists(),
-    teamInfo: async (t) => { const d = (await getDoc(at("teams", t))).data() || {}; return { name: d.name || "Team", admin: (d.admins || []).includes(uid) }; },
     teamMembers: async (t) => rows(await getDocs(collection(db, "teams", t, "members"))),
     // For the profile page: one team's details and recent orders, read once.
     async teamSummary(t, max) {
@@ -65,9 +65,34 @@ export function makeData(fs, db, user) {
     },
     async setArchived(team, archived) {
       const b = writeBatch(db);
-      b.update(at("teams", team.id), { archived });
+      b.update(at("teams", team.id), { archived, askBack: deleteField() });
       if (archived) b.delete(at("directory", team.id)); else b.set(at("directory", team.id), { name: team.name });
       await b.commit();
+    },
+
+    // A team admin asks for an archived team back, and the site admin answers.
+    askBack: (t, name) => updateDoc(at("teams", t), { askBack: { status: "pending", name } }),
+    declineBack: (t) => updateDoc(at("teams", t), { "askBack.status": "declined" }),
+    // Deletes a team and its history for good. If it stops halfway, running it again finishes the job.
+    async deleteTeam(team) {
+      if (!team.deleting) {
+        const b = writeBatch(db);
+        b.update(at("teams", team.id), { archived: true, deleting: true });
+        b.set(at("deletedTeams", team.id), { name: team.name, deletedAt: serverTimestamp() });
+        b.delete(at("directory", team.id));
+        b.delete(at("invites", team.invite));
+        await b.commit();
+      }
+      for (const part of ["orders", "claims", "joinRequests", "access", "members"]) {
+        for (;;) {
+          const found = (await getDocs(query(collection(db, "teams", team.id, part), limit(200)))).docs;
+          if (!found.length) break;
+          const b = writeBatch(db);
+          found.forEach((d) => b.delete(d.ref));
+          await b.commit();
+        }
+      }
+      await deleteDoc(at("teams", team.id));
     },
 
     /* ---------- finding a team and asking to join ---------- */

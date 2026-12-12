@@ -3,7 +3,7 @@ import * as fs from "firebase/firestore";
 import { makeData } from "../../web/data.js";
 import { cleanOrder, debts } from "../../web/split.js";
 
-export default async function ({ as, yes, no }) {
+export default async function ({ as, yes, no, env }) {
   const d = Object.fromEntries(["boss", "ash", "sha", "naw"].map((u) => [u, makeData(fs, as(u), { uid: u })]));
   // A listener may first report cached data, so take whatever it shows after the server has had time to answer.
   const first = (watch) => new Promise((ok, err) => { let v; const stop = watch((x) => { v = x; }, err); setTimeout(() => { stop(); ok(v); }, 500); });
@@ -77,4 +77,45 @@ export default async function ({ as, yes, no }) {
   await yes("the site admin archives the team", d.boss.setArchived(await team("sha"), true));
   await yes("an archived team leaves the list", d.naw.listTeams([]).then((l) => must(l.length === 0, JSON.stringify(l))));
   await no("nobody can ask to join an archived team", d.naw.askToJoin(t, "Nawaz"));
+  await no("a member cannot read an archived team's orders", d.naw.allOrders(t));
+  await no("a team admin cannot either", d.sha.allOrders(t));
+  await no("an archived team's people are hidden", d.naw.teamMembers(t));
+  await no("no orders in an archived team", d.sha.addOrder(t, cleanOrder(form).order));
+  await no("an admin cannot change an archived team's people", d.sha.addPerson(t, "Late"));
+  await yes("a member still sees that it's archived", team("naw").then((x) => must(x.archived, "not archived")));
+  await yes("a profile can still be saved", d.naw.saveProfile("Nawaz", "", [{ teamId: t, memberId: old.id }]));
+  await no("a member cannot ask for it back", d.naw.askBack(t, "Nawaz"));
+  await no("a team admin cannot unarchive it", fs.updateDoc(fs.doc(as("sha"), "teams", t), { archived: false }));
+  await yes("a team admin asks for it back", d.sha.askBack(t, "Sham"));
+  await no("a team admin cannot answer the request", d.sha.declineBack(t));
+  await yes("the site admin declines", d.boss.declineBack(t));
+  await yes("the team admin asks again", d.sha.askBack(t, "Sham"));
+  await yes("the site admin unarchives it", d.boss.setArchived(await team("sha"), false).then(async () => { const x = await team("sha"); await must(!x.archived && !x.askBack, JSON.stringify(x)); }));
+  await yes("the history is still there", d.naw.allOrders(t).then((l) => must(l.length === 1, l.length)));
+  await no("asking for an active team back is refused", d.sha.askBack(t, "Sham"));
+  await yes("an admin adds a person", d.sha.addPerson(t, "Temp"));
+  const temp = (await d.sha.teamMembers(t)).find((m) => m.name === "Temp");
+  await no("a member cannot remove a person", d.naw.removePerson(await team("naw"), temp));
+  await yes("an admin removes that person", d.sha.removePerson(await team("sha"), temp).then(async () => must(!(await d.sha.teamMembers(t)).find((m) => m.id === temp.id).active, "still active")));
+
+  await yes("boss leaves, so is only the site admin", d.boss.leave(await team("boss"), "boss"));
+  await no("the site admin cannot read orders", d.boss.allOrders(t));
+  await no("a team admin cannot delete the team", d.sha.deleteTeam(await team("sha")));
+  await no("the site admin cannot skip the deleting step", fs.deleteDoc(fs.doc(as("boss"), "teams", t)));
+  for (let i = 0; i < 205; i++) await d.sha.addOrder(t, cleanOrder(form).order);
+  const gone = await team("boss");
+  await yes("the site admin deletes the team and 206 orders", d.boss.deleteTeam(gone));
+  await yes("nothing is left but its name", env.withSecurityRulesDisabled(async (c) => {
+    const raw = c.firestore();
+    for (const part of ["orders", "members", "access", "claims", "joinRequests"]) await must((await fs.getDocs(fs.collection(raw, "teams", t, part))).size === 0, part + " left");
+    await must(!(await fs.getDoc(fs.doc(raw, "teams", t))).exists(), "team left");
+    await must((await fs.getDoc(fs.doc(raw, "deletedTeams", t))).data().name === "Lunch", "no record");
+  }));
+  await yes("it's gone from everyone's teams", first((cb, e) => d.sha.watchMyTeams(cb, e)).then((l) => must(l.length === 0, JSON.stringify(l))));
+  await yes("the site admin sees it under deleted", first((cb, e) => d.boss.watchDeleted(cb, e)).then((l) => must(l.length === 1, l.length)));
+  await no("others cannot see deleted teams", first((cb, e) => d.sha.watchDeleted(cb, e)));
+  const t2 = await d.boss.createTeam("Half", "sha", "Sham", false), half = await first((cb, e) => d.boss.watchTeam(t2, cb, e));
+  await env.withSecurityRulesDisabled((c) => fs.updateDoc(fs.doc(c.firestore(), "teams", t2), { deleting: true, archived: true }));
+  await no("a deletion that started cannot be undone", d.boss.setArchived({ ...half, deleting: true }, false));
+  await yes("a deletion that stopped halfway can be finished", d.boss.deleteTeam({ ...half, deleting: true }));
 }
