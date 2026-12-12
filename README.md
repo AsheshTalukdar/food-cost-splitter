@@ -2,6 +2,8 @@
 
 A self-hosted version of the office food bill splitter. Nobody needs a Claude account, a password or a PIN. One site holds several teams. People join a team from its invite link.
 
+> **Moving to Firebase.** A new version with Google sign-in is in `web/`, and isn't live yet. To try it on your computer, run `npm run dev` and open http://localhost:5050. Everything below describes the current Netlify version.
+
 ## What is in this folder
 
 | Path | What it does |

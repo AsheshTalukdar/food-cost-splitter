@@ -7,6 +7,8 @@
     "@netlify/blobs": "^8.1.0"
   },
   "scripts": {
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "predev": "node scripts/stop-leftover.mjs",
+    "dev": "firebase emulators:exec --project demo-denapaona --only auth,firestore \"node scripts/dev.mjs\""
   }
 }

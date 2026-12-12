@@ -6,10 +6,14 @@ A bill splitter for daily office food orders, deployed on Netlify. Each person p
 
 The app is moving from Netlify to Firebase project `denapaona-app-0` on the free Spark plan, so there are no Cloud Functions and no server code. Until the new page is finished, everything below still describes the live Netlify version, so keep it working.
 
+- `web/`: the new page, plain ES modules with no build step. `app.js` draws the page, `data.js` holds every Firestore read and write, `split.js` the calculation and form checks, `scan.js` the photo reading, and `firebase.js` the connection. Firebase comes from Google's CDN, with the version in each URL.
+- `npm run dev`: runs `web/` at http://localhost:5050 with pretend people and a throwaway local database. Needs the Firebase CLI and Java. Ashesh is the site admin there. Photo reading uses the key in `.env`.
+- `data.js`, `split.js` and `scan.js` take Firebase as arguments or don't use it, so Node can test them. Keep it that way.
+- Photo reading stays off on the live site until `recaptchaSiteKey` in `web/firebase-config.js` is set (App Check with reCAPTCHA Enterprise).
 - `firestore.rules`: all permissions, with the data layout described at the top. The page only hides buttons.
 - `firestore.indexes.json`: lets a person find their own teams with a collection group query on `access.uid`.
 - `web/firebase-config.js`: the public project config. Not a secret.
-- `tests/rules/`: rules tests. They need Java and `npm install` in that folder. Run `npm test` there after every change to the rules.
+- `tests/rules/`: rules tests, which also run the page's own `data.js` against the rules. They need Java and `npm install` in that folder. Run `npm test` there after every change to the rules.
 - Orders store member ids, not names. `transfers` and `paid` are maps with the same `from_to` keys. A debt counts as paid only when `paid[key].amount` equals `transfers[key].amount`.
 - The page must recalculate transfers with `compute()` when it shows an order, because rules can't check the arithmetic.
 - Either the person who owes or the person owed can mark a payment. Methods: bKash (default), Cash, Bank, or none.

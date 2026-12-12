@@ -122,6 +122,10 @@ await no("others cannot list teams", getDocs(collection(eve, "teams")));
 await yes("the site admin archives a team", updateDoc(doc(boss, "teams/two"), { archived: true }));
 await no("an archived team cannot be joined", join(sha, "two", CODE2, "sha", "Shamms"));
 
+await env.clearFirestore();
+await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "siteAdmins/boss"), { name: "Boss" }));
+await (await import("./data.mjs")).default({ as, yes, no });
+
 await env.cleanup();
 // On Windows the Firebase CLI can leave the emulator running, which blocks the port for the next run.
 await fetch("http://127.0.0.1:8085/shutdown", { method: "POST" }).catch(() => {});

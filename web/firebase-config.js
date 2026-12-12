@@ -7,3 +7,6 @@ export const firebaseConfig = {
   messagingSenderId: "139118018578",
   appId: "1:139118018578:web:dac779819f90882ed098cb",
 };
+
+// The reCAPTCHA Enterprise site key for App Check. Also public. Photo reading stays off on the live site until it is set.
+export const recaptchaSiteKey = "";

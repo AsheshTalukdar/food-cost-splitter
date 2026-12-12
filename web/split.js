@@ -1,0 +1,124 @@
+// The split, and everything worked out from it. No Firebase and no page code, so Node can test it.
+// People are member ids here. An order's transfers are always recalculated, never trusted from storage.
+
+export function num(v) { const n = Math.round(parseFloat(v)); return Number.isFinite(n) && n > 0 ? n : 0; }
+
+export function compute(o) {
+  const menu = new Map(), bal = new Map();
+  let itemsTotal = 0, paid = 0;
+  const add = (map, id, n) => map.set(id, (map.get(id) || 0) + n);
+  for (const it of o.items || []) {
+    const price = num(it.price), people = it.people || [];
+    if (!price || !people.length) continue;
+    itemsTotal += price;
+    for (const id of people) add(menu, id, price / people.length);
+  }
+  const payments = (o.payments || []).filter((p) => p.member && num(p.amount));
+  for (const p of payments) paid += num(p.amount);
+  const refund = num(o.refundAmount), final = paid - refund;
+  if (!itemsTotal || paid <= 0 || final < 0) return null;
+
+  // Rounded down, then the leftover taka go to the largest fractions, so costs add up to the final bill.
+  const shares = [...menu].map(([id, m], idx) => {
+    const exact = m / itemsTotal * final;
+    return { id, idx, menu: m, exact, cost: Math.floor(exact), frac: exact - Math.floor(exact) };
+  });
+  const left = final - shares.reduce((s, p) => s + p.cost, 0);
+  [...shares].sort((a, b) => b.frac - a.frac || a.idx - b.idx).slice(0, left).forEach((p) => { p.cost += 1; });
+
+  for (const s of shares) add(bal, s.id, -s.cost);
+  for (const p of payments) add(bal, p.member, num(p.amount));
+  if (refund && o.refundTo) add(bal, o.refundTo, -refund);
+
+  // Largest debtor pays largest creditor, which keeps the number of transfers small.
+  const debt = [], cred = [];
+  for (const [id, b] of bal) { if (b < 0) debt.push({ id, amt: -b }); else if (b > 0) cred.push({ id, amt: b }); }
+  debt.sort((a, b) => b.amt - a.amt); cred.sort((a, b) => b.amt - a.amt);
+  const transfers = {};
+  for (let i = 0, j = 0; i < debt.length && j < cred.length;) {
+    const amount = Math.min(debt[i].amt, cred[j].amt);
+    transfers[debt[i].id + "_" + cred[j].id] = { from: debt[i].id, to: cred[j].id, amount };
+    debt[i].amt -= amount; cred[j].amt -= amount;
+    if (!debt[i].amt) i++;
+    if (!cred[j].amt) j++;
+  }
+  const sum = (id) => payments.filter((p) => p.member === id).reduce((s, p) => s + num(p.amount), 0);
+  const costOf = new Map(shares.map((s) => [s.id, s.cost]));
+  return {
+    itemsTotal, paid, refund, final, transfers,
+    shares: shares.map(({ id, menu: m, exact, cost }) => ({ id, menu: m, exact, cost })),
+    balances: [...bal].map(([id, b]) => ({ id, paid: sum(id), cost: costOf.get(id) || 0, refund: refund && o.refundTo === id ? refund : 0, bal: b })),
+  };
+}
+
+// A paid mark counts only while its amount still matches the debt.
+export function debts(o) {
+  const r = compute(o);
+  return Object.entries(r ? r.transfers : {}).map(([key, t]) => {
+    const mark = (o.paid || {})[key];
+    return { key, ...t, mark: mark && mark.amount === t.amount ? mark : null };
+  });
+}
+
+// What one person owes and is owed across all orders.
+export function balance(orders, me) {
+  let owe = 0, owed = 0;
+  for (const o of orders) for (const d of debts(o)) {
+    if (d.mark) continue;
+    if (d.from === me) owe += d.amount;
+    if (d.to === me) owed += d.amount;
+  }
+  return { owe, owed };
+}
+
+export function usesMember(o, id) {
+  return o.refundTo === id || (o.payments || []).some((p) => p.member === id) || (o.items || []).some((it) => (it.people || []).includes(id));
+}
+
+// Checks the form. Returns {error} or {order} ready to save.
+export function cleanOrder(f) {
+  const items = f.items.filter((it) => num(it.price) || it.name.trim());
+  const error =
+    !/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? "Choose the order date."
+    : !items.length ? "Add at least one item with a price."
+    : items.length > 100 ? "An order can have 100 items at most."
+    : items.some((it) => !num(it.price)) ? "Every item needs a price above zero."
+    : items.some((it) => num(it.price) > 1000000) ? "One of the prices is too high. Check the numbers."
+    : items.some((it) => !it.people.length) ? "Tap who ordered each item."
+    : f.payments.some((p) => num(p.amount) && !p.member) ? "Choose who paid each amount."
+    : !f.payments.some((p) => p.member && num(p.amount)) ? "Enter who paid and how much."
+    : num(f.refundAmount) && !f.refundTo ? "Choose who received the refund." : "";
+  if (error) return { error };
+  const refundAmount = num(f.refundAmount);
+  const order = {
+    date: f.date, place: f.place.trim().slice(0, 60),
+    items: items.map((it) => ({ name: it.name.trim().slice(0, 60) || "Item", price: num(it.price), people: [...it.people] })),
+    payments: f.payments.filter((p) => p.member && num(p.amount)).map((p) => ({ member: p.member, amount: num(p.amount) })),
+    refundAmount, refundTo: refundAmount ? f.refundTo : "",
+  };
+  const r = compute(order);
+  if (!r) return { error: "The refund is larger than the amount paid. Check the numbers." };
+  return { order: { ...order, final: r.final, transfers: r.transfers } };
+}
+
+// One spreadsheet row per person per order.
+export function toCsv(orders, nameOf) {
+  const cell = (v) => {
+    let s = String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // stops a spreadsheet running an item name as a formula
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const rows = [["Date", "Restaurant", "Final bill", "Person", "Items", "Cost", "Paid", "Owes", "Status"]];
+  for (const o of orders) {
+    const r = compute(o);
+    if (!r) continue;
+    const ds = debts(o);
+    for (const b of r.balances) {
+      const mine = ds.filter((d) => d.from === b.id);
+      rows.push([o.date, o.place, r.final, nameOf(b.id), o.items.filter((it) => it.people.includes(b.id)).map((it) => it.name).join(", "), b.cost, b.paid,
+        mine.map((d) => nameOf(d.to) + " " + d.amount).join(", "),
+        mine.map((d) => (d.mark ? "Paid" + (d.mark.method ? " by " + d.mark.method : "") : "Unpaid")).join(", ")]);
+    }
+  }
+  return "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+}
