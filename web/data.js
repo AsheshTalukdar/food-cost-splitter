@@ -178,8 +178,8 @@ export function makeData(fs, db, user) {
     deleteOrder: (t, id) => deleteDoc(at("teams", t, "orders", id)),
     markPaid: (t, id, debt, memberId, method) => updateDoc(at("teams", t, "orders", id),
       new FieldPath("paid", debt.key), { amount: debt.amount, method, by: memberId, at: serverTimestamp() }, "lastMark", debt.key, "updatedAt", serverTimestamp()),
-    // One vote and one note per person per order, kept under their own id. 0 or "" takes it back.
-    vote: (t, id, value) => updateDoc(at("teams", t, "orders", id), new FieldPath("votes", uid), value || deleteField()),
+    // One vote and one note per person per order, kept under their own id. A vote is final. An empty note deletes it.
+    vote: (t, id, value) => updateDoc(at("teams", t, "orders", id), new FieldPath("votes", uid), value),
     saveNote: (t, id, text) => updateDoc(at("teams", t, "orders", id), new FieldPath("notes", uid), text ? { text, at: serverTimestamp() } : deleteField()),
     undoPaid: (t, id, debt) => updateDoc(at("teams", t, "orders", id), new FieldPath("paid", debt.key), deleteField(), "lastMark", debt.key, "updatedAt", serverTimestamp()),
   };

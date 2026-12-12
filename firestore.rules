@@ -18,7 +18,7 @@ rules_version = '2';
 // teams/{t}/claims/{uid}        {memberId, createdAt}   "that name is me", waiting for a team admin
 // teams/{t}/orders/{id}         people are stored as memberIds, so a nickname can change freely
 //   transfers: {key: {from, to, amount}}    paid: {key: {amount, method, by, at}}
-//   votes: {uid: 1 or -1}   notes: {uid: {text, at}}   each person changes only their own
+//   votes: {uid: 1 or -1}   notes: {uid: {text, at}}   each person writes only their own, and a vote is final
 //   scan: {model, photos, failed:[model], check, by}   only when photos were read. Set when the order is made, then never changed.
 service cloud.firestore {
   match /databases/{db}/documents {
@@ -255,7 +255,7 @@ service cloud.firestore {
             && request.resource.data[field].diff(resource.data.get(field, {})).affectedKeys().hasOnly([me()]);
         }
         function validVote() {
-          return onlyMine('votes') && request.resource.data.votes.get(me(), 1) in [1, -1];
+          return onlyMine('votes') && !(me() in resource.data.get('votes', {})) && request.resource.data.votes[me()] in [1, -1];
         }
         function validNote() {
           let n = request.resource.data.notes;

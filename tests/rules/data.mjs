@@ -47,11 +47,12 @@ export default async function ({ as, yes, no, env }) {
   await yes("the scanned order is deleted", d.sha.deleteOrder(t, so.id));
 
   await yes("naw votes an order up", d.naw.vote(t, o.id, 1));
-  await yes("naw changes it to down", d.naw.vote(t, o.id, -1).then(async () => { const v = (await orders("sha")).find((x) => x.id === o.id).votes; await must(v.naw === -1 && Object.keys(v).length === 1, JSON.stringify(v)); }));
+  await no("naw cannot change the vote", d.naw.vote(t, o.id, -1));
+  await no("naw cannot take the vote back", fs.updateDoc(fs.doc(as("naw"), "teams", t, "orders", o.id), { "votes.naw": fs.deleteField() }));
+  await no("a vote is only up or down", d.sha.vote(t, o.id, 5));
   await yes("sha votes too", d.sha.vote(t, o.id, 1));
-  await no("a vote counts once", d.naw.vote(t, o.id, 5));
   await no("naw cannot vote for sha", fs.updateDoc(fs.doc(as("naw"), "teams", t, "orders", o.id), { "votes.sha": -1 }));
-  await yes("naw takes the vote back", d.naw.vote(t, o.id, 0));
+  await yes("both votes are in the database", orders("sha").then((l) => { const v = l.find((x) => x.id === o.id).votes; return must(v.naw === 1 && v.sha === 1 && Object.keys(v).length === 2, JSON.stringify(v)); }));
   await yes("naw writes a note", d.naw.saveNote(t, o.id, "Too spicy"));
   await yes("sha writes one too", d.sha.saveNote(t, o.id, "Order again"));
   await no("naw cannot change sha's note", fs.updateDoc(fs.doc(as("naw"), "teams", t, "orders", o.id), { "notes.sha.text": "x" }));

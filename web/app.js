@@ -554,11 +554,11 @@ function summaryText(o, r) {
     ...r.shares.map((s) => nameOf(s.id) + " - " + itemsOf(o, s.id) + " - " + tk(s.cost)),
     ...(ds.length ? ["", "Who pays whom:", ...ds.map((d) => nameOf(d.from) + " -> " + nameOf(d.to) + " " + tk(d.amount) + (d.mark ? " (paid)" : ""))] : [])].join("\n");
 }
-// Up and down buttons with their counts. Tapping my own choice again takes it back.
+// Up and down buttons with their counts. A vote is final, so both buttons are off once I have voted.
 function votes(o) {
   const c = voteCount(o), mine = o.votes?.[state.user.uid] || 0;
-  const b = (value, sign, n, label) => btn(sign + " " + n, "vote", (e) => { e.preventDefault(); run("vote" + o.id, () => data.vote(state.teamId, o.id, mine === value ? 0 : value)); },
-    { "aria-pressed": String(mine === value), "aria-label": label + ", " + n + (n === 1 ? " vote" : " votes"), title: label, disabled: ui.busy["vote" + o.id] });
+  const b = (value, sign, n, label) => btn(sign + " " + n, "vote", (e) => { e.preventDefault(); run("vote" + o.id, () => data.vote(state.teamId, o.id, value)); },
+    { "aria-pressed": String(mine === value), "aria-label": label + ", " + n + (n === 1 ? " vote" : " votes"), title: mine ? "You've voted on this order" : label, disabled: !!mine || ui.busy["vote" + o.id] });
   return h("span", { class: "votes" }, b(1, "▲", c.up, "Order again"), b(-1, "▼", c.down, "Don't order again"));
 }
 function notesBox(o) {
@@ -576,7 +576,7 @@ function orderCard(o) {
   const ds = debts(o), unpaid = ds.reduce((s, d) => s + (d.mark ? 0 : d.amount), 0);
   const wrap = h("details", { class: "card" }, h("summary", {},
     h("div", { class: "sum-main" }, h("h3", { text: niceDate(o.date) }), h("span", { class: "place" }, o.place ? h("span", { class: "sub", text: o.place }) : null, votes(o)),
-      h("span", { class: "sub scanned", text: [o.scan ? "Scanned by " + modelName(o.scan.model) : "", notesOf(o).length ? notesOf(o).length + (notesOf(o).length === 1 ? " note" : " notes") : ""].filter(Boolean).join(" · ") })),
+      h("span", { class: "sub notecount", text: notesOf(o).length ? notesOf(o).length + (notesOf(o).length === 1 ? " note" : " notes") : "" })),
     h("div", { class: "sum-end" }, h("span", { class: "num", text: r ? tk(r.final) : "" }), h("span", { class: "pill " + (unpaid ? "unpaid" : "paid"), text: unpaid ? tk(unpaid) + " unpaid" : "Settled" }))));
   const fill = () => {
     if (wrap.children.length > 1 || !r) return;
