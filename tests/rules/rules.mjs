@@ -118,6 +118,9 @@ await no("an admin of one team has no power in another", updateDoc(doc(sha, "tea
 
 console.log("Site admin");
 await yes("the site admin sees all teams", getDocs(collection(boss, "teams")));
+await no("signed-out people cannot see the team list", getDocs(collection(anon, "directory")));
+await no("a member cannot rename a listing", setDoc(doc(naw, "directory/one"), { name: "Hacked" }));
+await no("the invite code stays private from non-members", getDoc(doc(eve, "teams/one")));
 await no("others cannot list teams", getDocs(collection(eve, "teams")));
 await yes("the site admin archives a team", updateDoc(doc(boss, "teams/two"), { archived: true }));
 await no("an archived team cannot be joined", join(sha, "two", CODE2, "sha", "Shamms"));

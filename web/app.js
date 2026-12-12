@@ -11,6 +11,7 @@ const PAGE = 200;
 
 const blank = () => ({
   user: null, profile: undefined, isSite: false, teams: null, names: {}, request: null, invite: null, editProfile: false,
+  directory: null, joining: [],
   teamId: "", team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null,
   form: null, scan: { busy: false, msg: "" }, site: { teams: [], requests: [] },
 });
@@ -115,11 +116,12 @@ function start(user) {
     data.watchProfile((p) => { state.profile = p; settle(); }, failed),
     watchMyTeams(user),
     data.watchRequest((r) => { state.request = r; renderAccount(); }, failed));
+  let checked = false;
   data.isSiteAdmin().then((yes) => {
     if (!yes || state.user !== user) return;
     state.isSite = true;
     userStops.push(
-      data.watchAllTeams((l) => { state.site.teams = l.sort((a, b) => a.name.localeCompare(b.name)); renderSite(); }, failed),
+      data.watchAllTeams((l) => { state.site.teams = l.sort((a, b) => a.name.localeCompare(b.name)); renderSite(); if (!checked) { checked = true; data.listMissing(l).catch(console.error); } }, failed),
       data.watchRequests((l) => { state.site.requests = l; renderSite(); }, failed));
     renderAll();
   }, failed);
@@ -144,7 +146,7 @@ function watchMyTeams(user) {
   return () => { clearTimeout(timer); stop(); };
 }
 function settle() {
-  if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) checkInvite(); }
+  if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) { checkInvite(); if (!state.teams.length) loadDirectory(); } }
   renderAll();
 }
 function pickTeam() {
@@ -154,7 +156,7 @@ function pickTeam() {
 }
 function openTeam(id) {
   stopAll(teamStops);
-  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null, form: null });
+  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], joining: [], myClaim: null, form: null });
   ui.confirm = "";
   if (!id) return;
   store("", TEAM_KEY, id);
@@ -165,7 +167,8 @@ function openTeam(id) {
     data.watchTeam(id, (t) => {
       state.team = t;
       if (t) state.names[id] = t.name;
-      if (t && amAdmin() && !watchingClaims) { watchingClaims = true; teamStops.push(data.watchClaims(id, (c) => { state.claims = c; renderPeople(); }, quiet)); }
+      if (t && amAdmin() && !watchingClaims) { watchingClaims = true; teamStops.push(data.watchClaims(id, (c) => { state.claims = c; renderPeople(); }, quiet),
+        data.watchJoinRequests(id, (l) => { state.joining = l; renderAccount(); }, quiet)); }
       renderAll();
     }, quiet),
     data.watchMembers(id, (m) => { state.members = m; syncSeat(); renderAll(); }, quiet),
@@ -188,19 +191,31 @@ function syncSeat() {
   if (state.profile.seats?.[seat.teamId] !== seat.memberId) data.saveSeat(seat.teamId, seat.memberId).catch(console.error);
   if ((me.bkash || "") !== (state.profile.bkash || "")) data.saveProfile(state.profile.nickname, state.profile.bkash || "", [seat]).catch(console.error);
 }
-async function checkInvite() {
+async function loadDirectory() {
+  try { state.directory = await data.listTeams(state.teams.map((t) => t.teamId)); renderAccount(); } catch (e) { failed(e); }
+}
+// `auto` joins straight away: used when someone made their account because of this link.
+async function checkInvite(auto) {
   const code = store("tab", INVITE_KEY);
   if (!code) return;
   try {
     const i = await data.openInvite(code);
     if (!i) { store("tab", INVITE_KEY, ""); ui.message = "This invite link no longer works. Ask your team admin for a new one."; }
     else if (state.teams.some((t) => t.teamId === i.teamId)) { store("tab", INVITE_KEY, ""); openTeam(i.teamId); }
+    else if (auto) { await joinByInvite({ ...i, code }); }
     else state.invite = { ...i, code };
   } catch (e) { ui.message = explain(e); }
   renderAll();
 }
 
 /* ---------- account, joining, team requests ---------- */
+async function joinByInvite(i) {
+  store("", TEAM_KEY, i.teamId);
+  await data.join(i.teamId, i.code, state.profile.nickname, state.profile.bkash || "", state.profile.seats?.[i.teamId]);
+  store("tab", INVITE_KEY, ""); state.invite = null; ui.open.find = false;
+  ui.note = "Welcome to " + i.teamName + ".";
+  if (state.teams.some((t) => t.teamId === i.teamId)) openTeam(i.teamId);
+}
 function signInCard() {
   const inApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|Line\/|; wv\)/i.test(navigator.userAgent);
   return h("div", { class: "card" },
@@ -216,18 +231,22 @@ function profileCard() {
   const first = !state.profile;
   const form = h("form", { class: "card", novalidate: "" },
     h("h2", { text: first ? "Choose your nickname" : "Your profile" }),
+    first ? h("p", { class: "sub", text: store("tab", INVITE_KEY) ? "Your teammates will see this name. You'll join the team next." : "Your teammates will see this name. You can change it later in your profile." }) : null,
     h("label", { for: "nick" }, "Nickname shown in orders", draft("nick", state.profile?.nickname || name30(state.user.displayName), {})),
-    h("label", { for: "bkash" }, "bKash number (optional, your teams can see it)", draft("bkash", state.profile?.bkash || "", { inputmode: "tel", maxlength: "20", placeholder: "01XXXXXXXXX" })),
-    h("div", { class: "actions" }, h("button", { class: "primary", type: "submit", disabled: ui.busy.profile, text: "Save" }),
+    first ? null : h("label", { for: "bkash" }, "bKash number (optional, your teams can see it)", draft("bkash", state.profile?.bkash || "", { inputmode: "tel", maxlength: "20", placeholder: "01XXXXXXXXX" })),
+    first ? null : h("div", { class: "block" }, h("strong", { text: state.isSite ? "You're the site admin" : "Your user ID" }),
+      h("span", { class: "sub", style: "overflow-wrap:anywhere", text: state.user.uid }),
+      h("div", {}, copyBtn("Copy user ID", state.user.uid))),
+    h("div", { class: "actions" }, h("button", { class: "primary", type: "submit", disabled: ui.busy.profile, text: first ? "Continue" : "Save" }),
       first ? null : btn("Cancel", "", () => { state.editProfile = false; delete ui.drafts.nick; delete ui.drafts.bkash; renderAccount(); })));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const nick = name30($("nick").value), bkash = $("bkash").value.trim();
+    const nick = name30($("nick").value), bkash = $("bkash")?.value.trim() || "";
     if (!nick) { ui.message = "Enter a nickname."; renderNotice(); return; }
     if (bkash && !/^\+?[0-9][0-9 -]{5,18}$/.test(bkash)) { ui.message = "That bKash number doesn't look right. Use digits only."; renderNotice(); return; }
     run("profile", () => data.saveProfile(nick, bkash, state.teams || []), () => {
       state.editProfile = false; delete ui.drafts.nick; delete ui.drafts.bkash;
-      if (first) checkInvite();
+      if (first) { state.profile = { nickname: nick, bkash, ...state.profile }; checkInvite(true); if (!state.teams.length) loadDirectory(); }
     });
   });
   return form;
@@ -237,8 +256,7 @@ function inviteCard() {
   return h("div", { class: "card" }, h("h2", { text: "Join " + i.teamName }),
     h("p", { class: "sub", text: "You'll join as " + state.profile.nickname + ". Everyone in the team can see its orders." }),
     h("div", { class: "actions" },
-      btn("Join", "primary", () => run("join", () => data.join(i.teamId, i.code, state.profile.nickname, state.profile.bkash || "", state.profile.seats?.[i.teamId]),
-        () => { close(); if (state.teams.some((t) => t.teamId === i.teamId)) openTeam(i.teamId); else store("", TEAM_KEY, i.teamId); }), { disabled: ui.busy.join }),
+      btn("Join", "primary", () => run("join", () => joinByInvite(i), () => { ui.note = "Welcome to " + i.teamName + "."; }), { disabled: ui.busy.join }),
       btn("Not now", "", () => { close(); renderAccount(); })));
 }
 function requestBox() {
@@ -261,6 +279,24 @@ function requestBox() {
   });
   return form;
 }
+function findBox() {
+  const l = state.directory, busy = !!ui.busy.find, act = (work) => run("find", async () => { await work(); await loadDirectory(); });
+  return h("div", { class: "block" }, h("strong", { text: "Find a team" }),
+    h("span", { class: "sub", text: "Ask to join, and that team's admin will accept you. If you have an invite link, open it to join right away." }),
+    !l ? h("span", { class: "empty", text: "Loading teams…" }) : !l.length ? h("span", { class: "empty", text: "There are no teams yet." })
+      : h("div", { class: "rows" }, l.map((t) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name })),
+        h("div", { class: "end" }, t.mine || state.teams.some((x) => x.teamId === t.id) ? h("span", { class: "pill paid", text: "You're in" })
+          : t.asked ? [h("span", { class: "pill unpaid", text: "Waiting for admin" }), btn("Cancel", "small", () => act(() => data.dropJoinRequest(t.id)), { disabled: busy })]
+            : btn("Ask to join", "small primary", () => act(() => data.askToJoin(t.id, state.profile.nickname)), { disabled: busy }))))));
+}
+function joiningBox() {
+  if (!amAdmin() || !state.joining.length) return null;
+  const busy = !!ui.busy.people;
+  return h("div", { class: "card" }, h("h2", { text: "Waiting to join " + state.team.name }), h("div", { class: "rows" }, state.joining.map((r) => h("div", { class: "row" },
+    h("div", { class: "who" }, h("strong", { text: r.name }), h("small", { text: "Accept only people you know. They'll see all of this team's orders." })),
+    h("div", { class: "end" }, btn("Accept", "small primary", () => run("people", () => data.acceptJoin(state.team, r, state.members)), { disabled: busy }),
+      btn("Decline", "small", () => run("people", () => data.dropJoinRequest(state.teamId, r.id)), { disabled: busy }))))));
+}
 function accountBar() {
   const teams = state.teams;
   let left = h("strong", { text: teams[0] ? state.names[teams[0].teamId] || "…" : "No team yet" });
@@ -274,9 +310,10 @@ function accountBar() {
     h("div", { class: "head" }, left, h("span", { class: "sub", text: roles })),
     h("div", { class: "actions" },
       btn("Profile", "small", () => { state.editProfile = true; renderAccount(); }),
+      teams.length ? btn("Find a team", "small", () => { ui.open.find = !ui.open.find; if (ui.open.find) { state.directory = null; loadDirectory(); } renderAccount(); }) : null,
       teams.length ? btn("New team", "small", () => { ui.open.newTeam = !ui.open.newTeam; renderAccount(); }) : null,
       btn("Sign out", "small", () => run("signout", signOutUser))),
-    !teams.length && !state.invite ? h("p", { class: "sub", text: "To join a team, open the invite link from its group chat." }) : null,
+    !teams.length || ui.open.find ? findBox() : null,
     !teams.length || ui.open.newTeam || state.request?.status === "pending" ? requestBox() : null);
 }
 function renderAccount() {
@@ -286,7 +323,7 @@ function renderAccount() {
   if (!state.profile) return draw("account", profileCard(), h("div", { class: "actions", style: "margin-top:12px" }, btn("Use another account", "small", () => run("signout", signOutUser))));
   const box = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
   if (state.invite) box.append(inviteCard());
-  box.append(state.editProfile ? profileCard() : accountBar());
+  box.append(state.editProfile ? profileCard() : accountBar(), ...[joiningBox()].filter(Boolean));
   draw("account", box);
 }
 function renderNotice() {
@@ -524,7 +561,7 @@ function renderPeople() {
   const link = h("input", { id: "invite-link", type: "text", readonly: "", value: url });
   const card = h("div", { class: "card" }, h("h2", { text: "Team: " + t.name }));
   if (!t.archived) card.append(h("div", { class: "block" }, h("div", { class: "grid" }, h("label", { for: "invite-link" }, "Invite link", link), h("div", { style: "align-self:flex-end" }, copyBtn("Copy", url))),
-    h("span", { class: "sub", text: "Anyone with this link can join with their own Google account, so share it only in the team's chat." }),
+    h("span", { class: "sub", text: "Anyone in the team can share this. Whoever opens it joins right away with their own Google account, so send it only to people you want in the team." }),
     admin ? confirmBtn("invite", "Make a new link", "Tap again to turn the old link off", () => act(() => data.newInvite(t)), busy) : null));
   for (const c of state.claims) {
     const used = (state.orders || []).some((o) => usesMember(o, c.id));
@@ -574,7 +611,7 @@ function renderSite() {
       : h("p", { class: "empty", text: "No requests waiting." }),
     h("h3", { text: "Teams (" + teams.length + ")" }),
     teams.length ? h("div", { class: "rows" }, teams.map((t) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: t.name }), h("small", { text: t.archived ? "Archived" : "Active" })),
-      t.archived ? btn("Restore", "small", () => act(() => data.setArchived(t.id, false)), { disabled: busy }) : confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => act(() => data.setArchived(t.id, true)), busy)))) : h("p", { class: "empty", text: "No teams yet." })));
+      t.archived ? btn("Restore", "small", () => act(() => data.setArchived(t, false)), { disabled: busy }) : confirmBtn("arch" + t.id, "Archive", "Tap again to archive", () => act(() => data.setArchived(t, true)), busy)))) : h("p", { class: "empty", text: "No teams yet." })));
 }
 
 function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); renderSite(); }

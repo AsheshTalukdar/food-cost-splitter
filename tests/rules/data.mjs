@@ -50,8 +50,21 @@ export default async function ({ as, yes, no }) {
   await yes("ash makes sha an admin", d.ash.setAdmin(t, "sha", true));
   await yes("ash leaves", d.ash.leave(await team("ash"), "ash"));
   await yes("sha removes naw", d.sha.removePerson(await team("sha"), { id: old.id, uid: "naw" }));
+  await yes("naw finds the team in the list", d.naw.listTeams([]).then((l) => must(l[0].name === "Lunch" && !l[0].asked && !l[0].invite, JSON.stringify(l))));
+  await yes("naw asks to join", d.naw.askToJoin(t, "Nawaz"));
+  await no("naw cannot accept themselves", d.naw.acceptJoin(await team("sha"), { id: "naw", name: "Nawaz" }, []));
+  await no("sha cannot add someone who never asked", d.sha.acceptJoin(await team("sha"), { id: "boss", name: "Boss" }, []));
+  const asking = await first((cb, e) => d.sha.watchJoinRequests(t, cb, e));
+  await yes("sha accepts, and naw gets the old entry back", d.sha.acceptJoin(await team("sha"), asking[0], await d.sha.teamMembers(t)).then(async () => {
+    const l = await first((cb, e) => d.naw.watchMyTeams(cb, e)); await must(l[0]?.memberId === old.id, JSON.stringify(l)); }));
+  await yes("the request is gone", first((cb, e) => d.sha.watchJoinRequests(t, cb, e)).then((l) => must(l.length === 0, l.length)));
+  await yes("a brand new person asks", d.boss.askToJoin(t, "Boss"));
+  await yes("sha declines them", d.sha.dropJoinRequest(t, "boss"));
+  await yes("they ask again and are accepted", d.boss.askToJoin(t, "Boss").then(async () => d.sha.acceptJoin(await team("sha"), { id: "boss", name: "Boss" }, await d.sha.teamMembers(t))));
   await yes("sha replaces the invite link", d.sha.newInvite(await team("sha")));
   await yes("the old link is dead", d.naw.openInvite(code).then((i) => must(i === null, "still open")));
   await yes("sha downloads every order", d.sha.allOrders(t).then((l) => must(l.length === 1, l.length)));
-  await yes("the site admin archives the team", d.boss.setArchived(t, true));
+  await yes("the site admin archives the team", d.boss.setArchived(await team("sha"), true));
+  await yes("an archived team leaves the list", d.naw.listTeams([]).then((l) => must(l.length === 0, JSON.stringify(l))));
+  await no("nobody can ask to join an archived team", d.naw.askToJoin(t, "Nawaz"));
 }

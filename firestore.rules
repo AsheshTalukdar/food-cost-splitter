@@ -5,9 +5,11 @@ rules_version = '2';
 // users/{uid}                   private profile
 // teamRequests/{uid}            a person's request for a new team, one at a time
 // invites/{code}                {teamId, teamName}
+// directory/{t}                 {name}   team names any signed-in person can see, so they can ask to join
 // teams/{t}                     {name, invite, admins:[uid], archived, createdAt}
 // teams/{t}/members/{memberId}  {name, uid, active, bkash}   uid is "" until the person joins
 // teams/{t}/access/{uid}        {uid, memberId, code, joinedAt}   having this document means being in the team
+// teams/{t}/joinRequests/{uid}  {name, createdAt}   waiting for a team admin
 // teams/{t}/claims/{uid}        {memberId, createdAt}   "that name is me", waiting for a team admin
 // teams/{t}/orders/{id}         people are stored as memberIds, so a nickname can change freely
 //   transfers: {key: {from, to, amount}}    paid: {key: {amount, method, by, at}}
@@ -65,6 +67,16 @@ service cloud.firestore {
       allow delete: if isTeamAdmin(resource.data.teamId) || isSiteAdmin();
     }
 
+    // Only the name is listed. The team itself, with its invite code, stays private.
+    match /directory/{t} {
+      allow get, list: if signedIn();
+      allow create, update: if (isSiteAdmin() || isTeamAdmin(t))
+        && request.resource.data.keys().hasOnly(['name'])
+        && request.resource.data.name == getAfter(teamPath(t)).data.name
+        && getAfter(teamPath(t)).data.archived == false;
+      allow delete: if isSiteAdmin() || isTeamAdmin(t);
+    }
+
     // Lets a person find their own teams.
     match /{path=**}/access/{uid} {
       allow list: if signedIn() && resource.data.uid == me();
@@ -76,6 +88,7 @@ service cloud.firestore {
         return text(d.name, 1, 30) && text(d.invite, 20, 80) && d.archived is bool
           && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 60;
       }
+      function asked(uid) { return exists(/databases/$(db)/documents/teams/$(t)/joinRequests/$(uid)); }
       allow get: if isMember(t) || isSiteAdmin();
       allow list: if isSiteAdmin();
       allow create: if isSiteAdmin() && validTeam() && request.resource.data.archived == false
@@ -98,6 +111,12 @@ service cloud.firestore {
         allow create: if isSiteAdmin() && !exists(teamPath(t))
           && request.resource.data.uid == uid
           && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
+        // Accepting someone who asked to join.
+        allow create: if isTeamAdmin(t) && asked(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'memberId', 'code', 'joinedAt'])
+          && request.resource.data.uid == uid
+          && request.resource.data.joinedAt == request.time
+          && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
         // Confirming a claim moves the person onto the name they claimed.
         allow update: if isTeamAdmin(t) && changed().hasOnly(['memberId'])
           && getAfter(memberPath(t, request.resource.data.memberId)).data.uid == uid;
@@ -116,6 +135,7 @@ service cloud.firestore {
         allow create: if validMember() && (
           (isTeamAdmin(t) && request.resource.data.uid == '' && request.resource.data.get('bkash', '') == '')
           || (signedIn() && id == me() && request.resource.data.uid == me() && existsAfter(accessPath(t, me())))
+          || (isTeamAdmin(t) && id == request.resource.data.uid && asked(id) && request.resource.data.get('bkash', '') == '')
           || (isSiteAdmin() && !exists(teamPath(t))));
         // Your own name and bKash number.
         allow update: if signedIn() && validMember() && resource.data.uid == me()
@@ -128,6 +148,17 @@ service cloud.firestore {
           && (request.resource.data.uid == resource.data.uid
             || (resource.data.uid == ''
               && get(/databases/$(db)/documents/teams/$(t)/claims/$(request.resource.data.uid)).data.memberId == id));
+      }
+
+      match /joinRequests/{uid} {
+        allow get: if signedIn() && (uid == me() || isTeamAdmin(t));
+        allow list: if isTeamAdmin(t);
+        allow create, update: if signedIn() && uid == me() && !isMember(t)
+          && get(teamPath(t)).data.archived == false
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && text(request.resource.data.name, 1, 30)
+          && request.resource.data.createdAt == request.time;
+        allow delete: if (signedIn() && uid == me()) || isTeamAdmin(t);
       }
 
       match /claims/{uid} {

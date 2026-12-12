@@ -17,6 +17,8 @@ The app is moving from Netlify to Firebase project `denapaona-app-0` on the free
 - Orders store member ids, not names. `transfers` and `paid` are maps with the same `from_to` keys. A debt counts as paid only when `paid[key].amount` equals `transfers[key].amount`.
 - The page must recalculate transfers with `compute()` when it shows an order, because rules can't check the arithmetic.
 - Either the person who owes or the person owed can mark a payment. Methods: bKash (default), Cash, Bank, or none.
+- Three ways into a team: the invite link (joins right away, and any member can share it), asking to join from the team list (a team admin accepts), or requesting a new team (the site admin approves). `directory/{teamId}` holds only the team's name, because any signed-in person can read it.
+- The first sign-in asks only for a nickname. The bKash number is set later in the profile.
 - A site admin is a `siteAdmins/{uid}` document added by hand in the Firebase console.
 - Photo reading will use Firebase AI Logic (Gemini Developer API) in this order: `gemini-4-hydrogen`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
 

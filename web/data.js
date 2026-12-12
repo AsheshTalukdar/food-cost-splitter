@@ -21,6 +21,7 @@ export function makeData(fs, db, user) {
     watchMembers: (t, cb, err) => onSnapshot(collection(db, "teams", t, "members"), (s) => cb(rows(s)), err),
     watchOrders: (t, max, cb, err) => onSnapshot(query(collection(db, "teams", t, "orders"), orderBy("date", "desc"), limit(max)), (s) => cb(rows(s)), err),
     watchClaims: (t, cb, err) => onSnapshot(collection(db, "teams", t, "claims"), (s) => cb(rows(s)), err),
+    watchJoinRequests: (t, cb, err) => onSnapshot(collection(db, "teams", t, "joinRequests"), (s) => cb(rows(s)), err),
     watchMyClaim: (t, cb, err) => onSnapshot(at("teams", t, "claims", uid), (s) => cb(s.data() || null), err),
     watchAllTeams: (cb, err) => onSnapshot(collection(db, "teams"), (s) => cb(rows(s)), err),
     watchRequests: (cb, err) => onSnapshot(query(collection(db, "teamRequests"), where("status", "==", "pending")), (s) => cb(rows(s)), err),
@@ -50,13 +51,44 @@ export function makeData(fs, db, user) {
       const t = newId(), code = newCode(), b = writeBatch(db);
       b.set(at("teams", t), { name: teamName, invite: code, admins: [owner], archived: false, createdAt: serverTimestamp() });
       b.set(at("invites", code), { teamId: t, teamName });
+      b.set(at("directory", t), { name: teamName });
       b.set(at("teams", t, "members", owner), { name: ownerName, uid: owner, active: true, bkash: "" });
       b.set(at("teams", t, "access", owner), { uid: owner, memberId: owner, code, joinedAt: serverTimestamp() });
       if (isRequest) b.update(at("teamRequests", owner), { status: "approved", teamId: t });
       await b.commit();
       return t;
     },
-    setArchived: (t, archived) => updateDoc(at("teams", t), { archived }),
+    async setArchived(team, archived) {
+      const b = writeBatch(db);
+      b.update(at("teams", team.id), { archived });
+      if (archived) b.delete(at("directory", team.id)); else b.set(at("directory", team.id), { name: team.name });
+      await b.commit();
+    },
+
+    /* ---------- finding a team and asking to join ---------- */
+    // Every team on the site, and whether I have already asked to join it.
+    async listTeams(mine) {
+      const all = rows(await getDocs(collection(db, "directory")));
+      return Promise.all(all.sort((a, b) => a.name.localeCompare(b.name)).map(async (t) =>
+        ({ ...t, mine: mine.includes(t.id), asked: !mine.includes(t.id) && (await getDoc(at("teams", t.id, "joinRequests", uid))).exists() })));
+    },
+    // Site admin only: lists teams that were made before the team list existed.
+    async listMissing(teams) {
+      const known = new Set((await getDocs(collection(db, "directory"))).docs.map((d) => d.id));
+      for (const t of teams) if (!t.archived && !known.has(t.id)) await setDoc(at("directory", t.id), { name: t.name });
+    },
+    askToJoin: (t, name) => setDoc(at("teams", t, "joinRequests", uid), { name, createdAt: serverTimestamp() }),
+    dropJoinRequest: (t, who) => deleteDoc(at("teams", t, "joinRequests", who || uid)),
+    // `members` finds the entry of someone who was in the team before, so they get their history back.
+    async acceptJoin(team, req, members) {
+      const old = members.find((m) => m.uid === req.id && m.active) || members.filter((m) => m.uid === req.id).sort((a, b) => (a.id === req.id) - (b.id === req.id))[0];
+      const memberId = old ? old.id : req.id, b = writeBatch(db);
+      if (old) b.update(at("teams", team.id, "members", memberId), { active: true });
+      else b.set(at("teams", team.id, "members", memberId), { name: req.name, uid: req.id, active: true, bkash: "" });
+      b.set(at("teams", team.id, "access", req.id), { uid: req.id, memberId, code: "", joinedAt: serverTimestamp() });
+      b.delete(at("teams", team.id, "joinRequests", req.id));
+      await b.commit();
+    },
 
     /* ---------- joining and leaving ---------- */
     async openInvite(code) { const s = await getDoc(at("invites", code)); return s.exists() ? s.data() : null; },
