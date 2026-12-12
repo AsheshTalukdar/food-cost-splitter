@@ -1,6 +1,6 @@
 // The split used by the Firebase page. No install and no network needed.
 import { check, failed } from "./harness.mjs";
-import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText } from "../web/split.js";
+import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText, votesBy } from "../web/split.js";
 
 console.log("Split (Firebase page)");
 const total = (r) => r.shares.reduce((s, p) => s + p.cost, 0);
@@ -57,4 +57,6 @@ check("1,000 random orders: item costs add up to the person's cost", sums2);
 check("orders I wasn't part of are left out", spending([order], "zed").orders.length === 0);
 const mt = monthText("Nawaz", "December 2026", [{ name: "Lunch", ...spending([order], "n") }]);
 check("the monthly text lists team, order and item", /Total spent: Tk 400/.test(mt) && /Team: Lunch, Tk 400/.test(mt) && /2026-11-16  X: Tk 400/.test(mt) && /=A: Tk 400/.test(mt), mt);
+const vb = votesBy([at("A", { a: 1, b: -1 }), at("B", { a: 1 }), at("C", { a: -1 }), at("D")], "a");
+check("one person's votes are counted across orders", vb.up === 2 && vb.down === 1, vb);
 process.exitCode = failed() ? 1 : 0;

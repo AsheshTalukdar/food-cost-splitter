@@ -26,7 +26,7 @@ The app is moving from Netlify to Firebase project `denapaona-app-0` on the free
 - The order keeps `scan: {model, photos, failed, check, by}`, shown by `scanNote()` in the history and the text download. The rules stop it from changing after the order is made. Orders from before the check have no `check`.
 - If the first model hasn't answered after 20 seconds, the second starts beside it and whichever proves itself first is used.
 - Orders hold `votes: {uid: 1 or -1}` and `notes: {uid: {text, at}}`, one of each per person, keyed by Google account id so a claimed name keeps them. A vote is final. The rules let each person write only their own, and editing an order can't touch them.
-- The expanded team in the profile has the text download and the member list, which everyone in the team can see. Admins also get the buttons to manage people there.
+- The expanded team in the profile has the text download and the member list with how often each person voted up and down, which everyone in the team can see. Admins also get the buttons to manage people there.
 - Best restaurants (team page) comes from `bestPlaces()` over the loaded orders: places with votes, most upvotes first, 10 at most.
 - The monthly summary (profile) comes from `spending()`, worked out on the device for the signed-in person across their open teams. It is never saved. Teammates can still see each order's costs in the team's history.
 - Navigation is a sidebar (`<dialog id="menu">`) that is closed by default. Pages are `state.view`: `home` (the open team), `profile`, `find`, `new` and `site`, kept in the address as `#profile` and so on, so the browser's back button works. Orders and history appear only on the team page.

@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText, votesBy } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -408,7 +408,7 @@ function archivedTeam(teamId) {
 }
 function joinedTeam({ teamId, memberId }) {
   if (isArchived(teamId)) return archivedTeam(teamId);
-  const live = teamId === state.teamId && state.team && state.orders;
+  const live = teamId === state.teamId && state.team && state.orders && state.members.length;
   const s = live ? { team: state.team, orders: state.orders, members: state.members } : state.summaries[teamId];
   const body = h("div", { class: "body" });
   const wrap = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: teamLabel(teamId) })), body);
@@ -433,12 +433,19 @@ function joinedTeam({ teamId, memberId }) {
     if (s.team.admins.includes(state.user.uid) && !s.team.archived) body.append(manageBox(s, memberId));
     else body.append(h("div", { class: "block" }, h("strong", { text: "Members (" + s.members.filter((m) => m.active).length + ")" }),
       h("div", { class: "rows" }, s.members.filter((m) => m.active).sort((a, b) => a.name.localeCompare(b.name)).map((m) =>
-        h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameIn(s.members, m.id) + (m.id === memberId ? " (you)" : "") }), h("small", { text: roleOf(s.team, m) })))))));
+        h("div", { class: "row" }, h("div", { class: "who" }, memberName(s, m, memberId), h("small", { text: roleOf(s.team, m) })))))));
   }
   return wrap;
 }
+// A member's name with how often they voted up and down in this team. People who haven't joined can't vote.
+function memberName(s, m, myMember) {
+  const v = m.uid ? votesBy(s.orders, m.uid) : null;
+  return h("div", { class: "named" }, h("strong", { text: nameIn(s.members, m.id) + (m.id === myMember ? " (you)" : "") }),
+    v ? h("span", { class: "tally num" }, h("span", { class: "up", "aria-label": v.up + " up", text: "▲ " + v.up }), h("span", { "aria-label": v.down + " down", text: "▼ " + v.down })) : null);
+}
 // Admins manage people here. The owner can do everything; other admins can't touch admins.
-function manageBox({ team: t, members }, myMember) {
+function manageBox(s, myMember) {
+  const { team: t, members } = s;
   const me = state.user.uid, owner = ownerOf(t) === me, busy = !!ui.busy.people;
   const people = members.filter((m) => m.active).sort((a, b) => a.name.localeCompare(b.name));
   const act = (work, note) => run("people", work, () => { ui.note = note; delete state.summaries[t.id]; if (t.id !== state.teamId) loadSummary(t.id); });
@@ -455,7 +462,7 @@ function manageBox({ team: t, members }, myMember) {
       })), h("div", {}, make)] : null,
     h("div", { class: "rows" }, people.map((m) => {
       const key = t.id + m.id, isAdmin = !!m.uid && t.admins.includes(m.uid), mine = m.id === myMember;
-      return h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: m.name + (mine ? " (you)" : "") }), h("small", { text: roleOf(t, m) })),
+      return h("div", { class: "row" }, h("div", { class: "who" }, memberName(s, m, myMember), h("small", { text: roleOf(t, m) })),
         h("div", { class: "end" },
           owner && isAdmin && !mine ? [confirmBtn("own" + key, "Make owner", "Tap again to hand over the team", () => act(() => data.setOwner(t.id, m.uid), m.name + " now owns the team."), busy),
             btn("Remove admin", "small", () => act(() => data.dropAdmin(t.id, m.uid), m.name + " is no longer an admin."), { disabled: busy })] : null,

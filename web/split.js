@@ -91,6 +91,11 @@ export function voteCount(o) {
   const v = Object.values(o.votes || {});
   return { up: v.filter((x) => x === 1).length, down: v.filter((x) => x === -1).length };
 }
+// How one person voted across these orders.
+export function votesBy(orders, uid) {
+  const mine = orders.map((o) => (o.votes || {})[uid]);
+  return { up: mine.filter((v) => v === 1).length, down: mine.filter((v) => v === -1).length };
+}
 export const notesOf = (o) => Object.entries(o.notes || {}).map(([uid, n]) => ({ uid, ...n })).sort((a, b) => (a.at?.seconds || 0) - (b.at?.seconds || 0));
 
 // Checks the form. Returns {error} or {order} ready to save.
