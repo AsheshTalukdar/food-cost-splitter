@@ -9,7 +9,7 @@ const METHODS = ["bKash", "Cash", "Bank"];
 const TEAM_KEY = "denapaona-team", INVITE_KEY = "denapaona-invite";
 const PAGE = 200, THEME_KEY = "denapaona-theme";
 
-const VIEWS = ["profile", "find", "new", "site"];
+const VIEWS = ["best", "food", "profile", "find", "new", "site"];
 const viewFromHash = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
 const blank = () => ({
   user: null, profile: undefined, isSite: false, teams: null, docs: {}, request: null, invite: null, summaries: {}, month: "", monthData: {}, view: viewFromHash(),
@@ -19,7 +19,7 @@ const blank = () => ({
 });
 let state = { status: "loading", ...blank() };
 let data = null;
-const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {}, merge: {} };
+const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {}, merge: {}, forms: {} };
 let userStops = [], teamStops = [], joinStops = {}, docStops = {};
 
 /* ---------- small helpers ---------- */
@@ -144,7 +144,7 @@ function start(user) {
   Object.values({ ...joinStops, ...docStops }).forEach((s) => s()); joinStops = {}; docStops = {};
   if (!user && VIEWS.includes(location.hash.slice(1))) history.replaceState(null, "", location.pathname);
   state = { status: user ? "loading" : "out", ...blank(), user };
-  ui.drafts = {}; ui.confirm = ""; ui.message = ""; ui.note = "";
+  ui.drafts = {}; ui.forms = {}; ui.confirm = ""; ui.message = ""; ui.note = "";
   data = user ? makeData(fs, db, user) : null;
   renderAll();
   if (!user) return;
@@ -228,8 +228,11 @@ function watchJoining(id) {
 }
 function openTeam(id) {
   stopAll(teamStops);
-  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null, form: null });
-  ui.confirm = ""; ui.merge = {};
+  // An order being typed waits here while its person looks at another team.
+  if (state.teamId && state.form) ui.forms[state.teamId] = state.form;
+  Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null, form: ui.forms[id] || null });
+  delete ui.forms[id];
+  ui.confirm = ""; ui.merge = {}; ui.open.foodKey = "";
   if (!id) return;
   store("", TEAM_KEY, id);
   let watchingClaims = false;
@@ -251,7 +254,7 @@ function watchOrders(id, err) {
   stopOrders = data.watchOrders(id, state.max, (o) => {
     delete state.summaries[id];
     state.orders = o.sort((a, b) => (a.date === b.date ? (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) : a.date < b.date ? 1 : -1));
-    renderOpen(); renderForm(false); renderBest(); renderFood(); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
+    renderOpen(); renderForm(false); renderHistory(); renderPeople(); if (["profile", "best", "food"].includes(state.view)) renderAccount();
   }, err);
   return () => stopOrders();
 }
@@ -403,6 +406,7 @@ function renderBar() {
     openTeams().length ? h("span", { class: "sub", text: "Your teams" }) : item("Home", "home"),
     openTeams().map((t) => fill(btn("", "item", () => { if (t.teamId !== state.teamId) openTeam(t.teamId); go("home"); },
       { "aria-current": state.view === "home" && t.teamId === state.teamId ? "page" : null }), teamLabel(t.teamId), waiting(t.teamId))),
+    openTeams().length ? [h("hr"), item("Best restaurants", "best"), item("Food trends", "food")] : null,
     h("hr"), item("Profile", "profile"), item("Find a team", "find"), item("New team", "new"),
     state.isSite ? item("Site admin", "site", asks) : null,
     h("hr"), btn("Sign out", "item", () => run("signout", signOutUser)));
@@ -559,6 +563,8 @@ function renderAccount() {
   const page = home ? [state.invite && inviteCard(), state.teams.length && docsReady() && !openTeams().length && h("div", { class: "card" }, h("h2", { text: state.teams.length > 1 ? "Your teams are archived" : "Your team is archived" }),
       h("p", { class: "sub", text: "Open your profile to see what you can do." }), h("div", {}, btn("Open profile", "primary", () => go("profile")))), !openTeams().length && findBox(), (!openTeams().length || state.request?.status === "pending") && requestBox(), joiningBox()]
     : state.view === "profile" ? profilePage()
+    : state.view === "best" ? teamPage("Best restaurants", bestBody)
+    : state.view === "food" ? teamPage("Food trends", foodBody)
     : state.view === "find" ? [backBtn(), findBox()]
     : state.view === "new" ? [backBtn(), requestBox()]
     : [backBtn(), !state.isSite && h("p", { class: "empty", text: "Only the site admin can open this page." })];
@@ -683,18 +689,24 @@ function downloadHistory(t, members) {
     saveText(text, "denapaona-" + (t.name.replace(/[^\w-]+/g, "-") || "team") + "-" + isoDay(new Date()));
   });
 }
-function renderBest() {
-  if (!state.team || !state.orders || state.team.archived) return draw("best");
+/* ---------- best restaurants and food trends ---------- */
+// Both pages show the chosen team, with a button for each team when there are several.
+function teamPage(title, body) {
+  const teams = openTeams(), ready = state.team && state.orders && !state.team.archived;
+  return [backBtn(),
+    teams.length > 1 && h("div", { class: "chips", role: "group", "aria-label": "Team" }, teams.map((t) => btn(teamLabel(t.teamId), "chip", () => { if (t.teamId !== state.teamId) { openTeam(t.teamId); renderAll(); } },
+      { id: "team-" + t.teamId, "aria-pressed": String(t.teamId === state.teamId) }))),
+    h("div", { class: "card" }, h("h2", { text: title }), ready ? body() : h("p", { class: "empty", text: teams.length ? "Loading…" : "Join a team to see this." }))];
+}
+const limitNote = () => (state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null);
+function bestBody() {
   const list = bestPlaces(state.orders);
-  const wrap = h("details", { class: "card" }, h("summary", {}, h("h2", { text: "Best restaurants" })), h("div", { class: "body" },
+  return [
     list.length ? h("ol", { class: "best" }, list.map((p, i) => h("li", {}, h("span", { class: "rank num", text: String(i + 1) }),
       h("div", { class: "who" }, h("strong", { text: p.name }), h("small", { text: (p.orders === 1 ? "1 order" : p.orders + " orders") + " · about " + tk(p.each) + " each" })),
       h("span", { class: "num up", "aria-label": p.up + " up", text: "▲ " + p.up }), h("span", { class: "num down", "aria-label": p.down + " down", text: "▼ " + p.down }))))
-      : h("p", { class: "empty", text: "No votes yet. Use ▲ and ▼ on the orders in History, and the best places will show here." }),
-    state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null));
-  wrap.open = !!ui.open.best;
-  wrap.addEventListener("toggle", () => { ui.open.best = wrap.open; });
-  draw("best", wrap);
+      : h("p", { class: "empty", text: "No votes yet. Use ▲ and ▼ on the orders in the team's History, and the best places will show here." }),
+    limitNote()];
 }
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
 // Always the last 30 days against the 30 before, whatever time is picked above.
@@ -714,7 +726,7 @@ function mergeBox(names) {
   const all = foodTrends(state.orders, "", Infinity, names).foods.sort((a, b) => a.name.localeCompare(b.name));
   const { from, into } = ui.merge, a = all.find((f) => f.key === from), b = all.find((f) => f.key === into), t = state.teamId, busy = ui.busy.food;
   const pick = (id, label, value, skip, set) => h("label", { text: label }, (() => {
-    const s = h("select", { id, on: { change: () => { set(s.value); renderFood(); } } }, h("option", { value: "", text: "Choose a food" }),
+    const s = h("select", { id, on: { change: () => { set(s.value); renderAccount(); } } }, h("option", { value: "", text: "Choose a food" }),
       all.filter((f) => f.key !== skip).map((f) => h("option", { value: f.key, text: f.name })));
     s.value = value || ""; return s;
   })());
@@ -729,8 +741,7 @@ function mergeBox(names) {
   return box;
 }
 const RANGES = [["30 days", 30], ["3 months", 91], ["All time", 0]];
-function renderFood() {
-  if (!state.team || !state.orders || state.team.archived) return draw("food");
+function foodBody() {
   const range = ui.foodDays ?? 30, names = state.team.foodNames || {};
   const t = foodTrends(state.orders, range ? daysAgo(range) : "", 10, names), most = t.foods[0]?.count || 1;
   const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : n + " times");
@@ -748,21 +759,18 @@ function renderFood() {
     return d;
   };
   const favourites = t.favourites.filter((f) => state.members.some((m) => m.id === f.id && m.active));
-  const wrap = h("details", { class: "card" }, h("summary", {}, h("h2", { text: "Food trends" })), h("div", { class: "body" },
-    h("div", { class: "chips", role: "group", "aria-label": "Time" }, RANGES.map(([label, days]) => btn(label, "chip", () => { ui.foodDays = days; renderFood(); }, { id: "food-" + days, "aria-pressed": String(days === range) }))),
-    t.portions ? [h("div", { class: "stats three" }, tile("Portions", String(t.portions)), tile("Foods", String(t.kinds)), tile("Average", tk(t.each))),
+  return [
+    h("div", { class: "chips", role: "group", "aria-label": "Time" }, RANGES.map(([label, days]) => btn(label, "chip", () => { ui.foodDays = days; renderAccount(); }, { id: "food-" + days, "aria-pressed": String(days === range) }))),
+    ...(t.portions ? [h("div", { class: "stats three" }, tile("Portions", String(t.portions)), tile("Foods", String(t.kinds)), tile("Average", tk(t.each))),
       h("h3", { text: "Most ordered" }), h("div", {}, t.foods.map(food)),
       h("h3", { text: "Everyone's favourite" }),
       favourites.length ? h("div", { class: "rows" }, favourites.map((f) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: nameOf(f.id) }), h("small", { text: f.name })), h("span", { class: "num sub", text: times(f.count) }))))
         : h("p", { class: "empty", text: "Nobody has had the same food twice in this time." }),
       h("span", { class: "sub", text: "Tap a food for details. Prices are menu prices. A shared portion counts once for each person who had it." })]
-      : h("p", { class: "empty", text: state.orders.length ? "No food was ordered in this time. Choose a longer one." : "No orders yet. The foods your team orders most will show here." }),
-    state.orders.length ? risingBox(names) : null,
+      : [h("p", { class: "empty", text: state.orders.length ? "No food was ordered in this time. Choose a longer one." : "No orders yet. The foods your team orders most will show here." })]),
+    ...(state.orders.length ? risingBox(names) : []),
     amAdmin() && state.orders.length ? mergeBox(names) : null,
-    state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null));
-  wrap.open = !!ui.open.food;
-  wrap.addEventListener("toggle", (e) => { if (e.target === wrap) ui.open.food = wrap.open; });
-  draw("food", wrap);
+    limitNote()];
 }
 function renderHistory() {
   if (!state.team || !state.orders) return draw("history");
@@ -862,7 +870,8 @@ async function scan() {
     else if (d.sum === "off") warn = (d.scan.check === "model" ? "Two models read the same prices, but they" : "The prices") + " don't add up to the receipt's total of " + tk(d.total) + ". An item, a fee or a discount may be missing, so check them.";
     else if (d.scan.check === "none") warn = "The photos show no total, and a second model couldn't check the prices. Please compare them all with your receipt.";
   } catch (e) { msg = e.message; }
-  if (state.form !== f) return;
+  // Finished while another team was open: the order is waiting in ui.forms with its items filled in.
+  if (state.form !== f && (state.form || !Object.values(ui.forms).includes(f))) return;
   state.scan = { busy: false, msg, warn }; renderForm();
 }
 function renderForm(force = true) {
@@ -998,7 +1007,7 @@ function renderSite() {
     })) : none("No deleted teams.")))));
 }
 
-function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderBest(); renderFood(); renderHistory(); renderPeople(); renderSite(); }
+function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); renderSite(); }
 
 /* ---------- start ---------- */
 function readHash() {
