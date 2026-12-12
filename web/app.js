@@ -113,7 +113,7 @@ function start(user) {
   if (!user) return;
   userStops.push(
     data.watchProfile((p) => { state.profile = p; settle(); }, failed),
-    data.watchMyTeams((l) => { state.teams = l; pickTeam(); settle(); }, failed),
+    watchMyTeams(user),
     data.watchRequest((r) => { state.request = r; renderAccount(); }, failed));
   data.isSiteAdmin().then((yes) => {
     if (!yes || state.user !== user) return;
@@ -123,6 +123,25 @@ function start(user) {
       data.watchRequests((l) => { state.site.requests = l; renderSite(); }, failed));
     renderAll();
   }, failed);
+}
+// Right after the database is set up, Firebase needs a few minutes to prepare this search. Keep trying until it's ready.
+function watchMyTeams(user) {
+  let stop = () => {}, timer = 0, waiting = false;
+  const begin = () => {
+    stop = data.watchMyTeams((l) => {
+      if (waiting) { waiting = false; ui.note = ""; }
+      state.teams = l; pickTeam(); settle();
+    }, (e) => {
+      if (state.user !== user) return;
+      if (!String(e.code).includes("failed-precondition")) return failed(e);
+      console.warn(e.message);
+      waiting = true; ui.note = "Firebase is still getting the database ready. This page will carry on by itself in a few minutes.";
+      renderNotice();
+      timer = setTimeout(begin, 15000);
+    });
+  };
+  begin();
+  return () => { clearTimeout(timer); stop(); };
 }
 function settle() {
   if (state.profile !== undefined && state.teams) { const was = state.status; state.status = "ready"; if (was !== "ready" && state.profile) checkInvite(); }
@@ -272,7 +291,7 @@ function renderAccount() {
 }
 function renderNotice() {
   draw("notice",
-    state.status === "loading" ? h("div", { class: "notice", role: "status", text: "Loading…" }) : null,
+    state.status === "loading" && !ui.note ? h("div", { class: "notice", role: "status", text: "Loading…" }) : null,
     ui.note ? h("div", { class: "notice", role: "status", text: ui.note }) : null,
     state.team?.archived ? h("div", { class: "notice", role: "status", text: "This team is archived. Its history is kept, but new orders are off." }) : null,
     ui.message ? h("div", { class: "notice err", role: "alert", text: ui.message }) : null);
