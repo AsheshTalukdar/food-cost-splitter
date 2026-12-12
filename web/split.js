@@ -77,12 +77,13 @@ export function usesMember(o, id) {
 
 // "gemini-4-hydrogen" becomes "Gemini 4 Hydrogen".
 export const modelName = (id) => String(id).split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-// Which model read an order's photos, and which ones were tried before it. Empty for orders typed by hand.
+// Which model read an order's photos, how that was checked, and which other models were tried. Empty for orders typed by hand.
 export function scanNote(o) {
   const s = o.scan;
   if (!s) return "";
   return "Scanned by: " + modelName(s.model) + " (" + s.photos + (s.photos === 1 ? " photo" : " photos") + ")"
-    + (s.failed.length ? ". Also tried, but couldn't read everything: " + s.failed.map(modelName).join(", ") : "");
+    + ({ total: ". Prices add up to the receipt total", model: ". Verified by: " + modelName(s.by || ""), differs: ". " + modelName(s.by || "") + " read some numbers differently", none: ". Not verified" }[s.check] || "")
+    + (s.failed.length ? ". Also tried: " + s.failed.map(modelName).join(", ") : "");
 }
 
 // Checks the form. Returns {error} or {order} ready to save.

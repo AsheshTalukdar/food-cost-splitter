@@ -18,7 +18,7 @@ rules_version = '2';
 // teams/{t}/claims/{uid}        {memberId, createdAt}   "that name is me", waiting for a team admin
 // teams/{t}/orders/{id}         people are stored as memberIds, so a nickname can change freely
 //   transfers: {key: {from, to, amount}}    paid: {key: {amount, method, by, at}}
-//   scan: {model, photos, failed:[model]}   only when photos were read. Set when the order is made, then never changed.
+//   scan: {model, photos, failed:[model], check, by}   only when photos were read. Set when the order is made, then never changed.
 service cloud.firestore {
   match /databases/{db}/documents {
 
@@ -213,8 +213,9 @@ service cloud.firestore {
 
       match /orders/{id} {
         function validScan(s) {
-          return s.keys().hasOnly(['model', 'photos', 'failed']) && text(s.model, 1, 60)
-            && s.photos is int && s.photos >= 1 && s.photos <= 5 && s.failed is list && s.failed.size() <= 5;
+          return s.keys().hasOnly(['model', 'photos', 'failed', 'check', 'by']) && text(s.model, 1, 60)
+            && s.photos is int && s.photos >= 1 && s.photos <= 5 && s.failed is list && s.failed.size() <= 5
+            && s.get('check', '') in ['', 'total', 'model', 'differs', 'none'] && text(s.get('by', ''), 0, 60);
         }
         function validOrder() {
           let d = request.resource.data;

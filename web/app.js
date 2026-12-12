@@ -650,13 +650,17 @@ async function scan() {
   const f = state.form, day = isoDay(new Date()), used = state.profile.scanDay === day ? state.profile.scanCount || 0 : 0;
   if (state.scan.busy || !f.photos.length) return;
   if (used >= READS_PER_DAY) { state.scan.msg = "You've read " + READS_PER_DAY + " orders today, which is the limit. Type the items in."; renderForm(); return; }
-  state.scan = { busy: true, msg: "Reading. This can take up to a minute." }; renderForm();
+  state.scan = { busy: true, msg: "Reading. This usually takes under a minute." }; renderForm();
   data.saveScanCount(day, used + 1).catch(console.error);
   let msg, warn = "";
   try {
-    const d = await readPhotos(f.photos, askGemini, (was, next, missed) => { if (state.form === f) { state.scan.msg = modelName(was) + " couldn't read " + (missed.length ? photoList(missed) : "the photos") + ". Trying " + modelName(next) + "."; renderForm(); } });
+    const d = await readPhotos(f.photos, askGemini, (was, next, why) => { if (state.form === f) { state.scan.msg = {
+      photos: () => modelName(was) + " couldn't read " + photoList(why.missed) + ". Trying ",
+      off: () => "The prices " + modelName(was) + " read don't add up to the total. Checking with ",
+      none: () => "The photos show no total to check against. Checking with ",
+    }[why.kind]?.() ?? modelName(was) + " couldn't read the photos. Trying "; state.scan.msg += modelName(next) + "."; renderForm(); } });
     f.scan = d.scan;
-    f.items = d.items.map((it) => ({ name: it.name, price: String(it.price), people: [] }));
+    f.items = d.items.map((it) => ({ name: it.name, price: String(it.price), people: [], doubt: d.doubts.includes(it) }));
     if (d.place && !f.place) f.place = d.place;
     if (d.date) f.date = d.date;
     if (d.paid && !num(f.payments[0].amount)) f.payments[0].amount = String(d.paid);
@@ -664,6 +668,12 @@ async function scan() {
     msg = scanNote(f) + ". Found " + d.items.length + (d.items.length > 1 ? " portions" : " portion") + ". Check the prices and date, tap who ordered each, and choose who paid."
       + (d.refund ? " More was paid than the total, so " + tk(d.refund) + " is entered as a refund." : "");
     if (d.missed.length) warn = "We couldn't read " + photoList(d.missed) + ", so items may be missing. Swap in a clearer photo and read again, or type those items in.";
+    else if (d.scan.check === "differs") warn = [modelName(d.scan.by) + " checked this and read some numbers differently. Compare them with your receipt.",
+      d.doubts.length ? "The prices to check are marked below." : "",
+      d.extra.length ? "It also read: " + d.extra.slice(0, 6).map((it) => it.name + " " + tk(it.price)).join(", ") + (d.extra.length > 6 ? " and " + (d.extra.length - 6) + " more" : "") + "." : "",
+      d.otherTotal !== d.total ? "The totals it and " + modelName(d.scan.model) + " read are " + tk(d.otherTotal) + " and " + tk(d.total) + "." : ""].filter(Boolean).join(" ");
+    else if (d.sum === "off") warn = (d.scan.check === "model" ? "Two models read the same prices, but they" : "The prices") + " don't add up to the receipt's total of " + tk(d.total) + ". An item, a fee or a discount may be missing, so check them.";
+    else if (d.scan.check === "none") warn = "The photos show no total, and a second model couldn't check the prices. Please compare them all with your receipt.";
   } catch (e) { msg = e.message; }
   if (state.form !== f) return;
   state.scan = { busy: false, msg, warn }; renderForm();
@@ -673,7 +683,7 @@ function renderForm(force = true) {
   const f = state.form;
   if (!f) return draw("form", btn("Add an order", "primary", () => openForm(null), { style: "width:100%" }));
   if (!force && $("order-form")) return; // live order updates never disturb an open form
-  const bind = (id, obj, key, attrs) => { const el = h("input", { id, value: obj[key], ...attrs }); el.addEventListener("input", () => { obj[key] = el.value; renderPreview(); }); return el; };
+  const bind = (id, obj, key, attrs) => { const el = h("input", { id, value: obj[key], ...attrs }); el.addEventListener("input", () => { obj[key] = el.value; if (key === "price" && obj.doubt) { obj.doubt = false; const b = el.closest(".doubt"); b.classList.remove("doubt"); b.querySelector(".check").remove(); } renderPreview(); }); return el; };
   const money = { type: "number", inputmode: "numeric", min: "0", step: "1" };
   const col = (...c) => h("div", { style: "display:flex;flex-direction:column;gap:8px" }, ...c);
   const items = f.items.map((it, i) => {
@@ -682,7 +692,7 @@ function renderForm(force = true) {
       const b = btn(nameOf(id), "chip", () => { const at = it.people.indexOf(id); if (at >= 0) it.people.splice(at, 1); else it.people.push(id); b.setAttribute("aria-pressed", String(at < 0)); renderPreview(); }, { "aria-pressed": String(it.people.includes(id)) });
       return b;
     });
-    return h("div", { class: "block" },
+    return h("div", { class: "block" + (it.doubt ? " doubt" : "") }, it.doubt ? h("strong", { class: "check", text: "Check this price" }) : null,
       h("div", { class: "grid" }, h("label", { for: "in" + i }, "Item", bind("in" + i, it, "name", { type: "text", maxlength: "60", placeholder: "Jhura Tandoori" })),
         h("label", { class: "price", for: "ip" + i }, "Line price (Tk)", bind("ip" + i, it, "price", { ...money, placeholder: "800" }))),
       h("div", { class: "chips", role: "group", "aria-label": "Who ordered item " + (i + 1) }, chips),
