@@ -1,6 +1,6 @@
 // The split used by the Firebase page. No install and no network needed.
 import { check, failed } from "./harness.mjs";
-import { compute, debts, balance, cleanOrder, toText, voteCount } from "../web/split.js";
+import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText } from "../web/split.js";
 
 console.log("Split (Firebase page)");
 const total = (r) => r.shares.reduce((s, p) => s + p.cost, 0);
@@ -41,4 +41,20 @@ check("an order typed by hand has no scan line", !toText("L", [order], (x) => x,
 const liked = { ...order, votes: { a: 1, b: 1, c: -1 }, notes: { a: { text: "Too spicy", at: { seconds: 1 } } } };
 check("votes are counted", voteCount(liked).up === 2 && voteCount(liked).down === 1 && voteCount(order).up === 0);
 check("the text download has votes and notes", /Votes: 2 up, 1 down/.test(toText("L", [liked], (x) => x, "t")) && /Nawaz: Too spicy/.test(toText("L", [liked], (x) => x, "t", () => "Nawaz")));
+const at = (place, votes, price = 300) => ({ ...order, place, items: [{ name: "A", price, people: ["n", "s"] }], payments: [{ member: "s", amount: price }], votes });
+const top = bestPlaces([at("Kacchi  House", { a: 1 }), at("kacchi house", { a: 1, b: 1, c: -1 }, 500), at("Star", { a: 1, b: 1, c: 1 }), at("Quiet", {}), at("", { a: 1 }), at("Bad", { a: -1 })]);
+check("restaurants are ranked by upvotes, then by fewer downvotes", top.map((p) => p.name).join() === "Star,Kacchi House,Bad" && top[1].up === 3 && top[1].down === 1, top);
+check("spellings are joined and the cost per person is averaged", top[1].orders === 2 && top[1].each === 200, top[1]);
+check("at most 10 restaurants are listed", bestPlaces(Array.from({ length: 14 }, (_, i) => at("R" + i, { a: 1 }))).length === 10);
+let sums2 = true;
+for (let n = 0; n < 1000; n++) {
+  const r = (m) => Math.floor(Math.random() * m);
+  const o = { date: "2026-12-01", place: "", items: Array.from({ length: 1 + r(6) }, () => ({ name: "x", price: 1 + r(500), people: ["a", "b", "c"].filter(() => r(2)).concat("a").filter((x, i, l) => l.indexOf(x) === i) })), payments: [{ member: "b", amount: 200 + r(2000) }] };
+  const s = spending([o], "a"), mine = compute(o).shares.find((x) => x.id === "a").cost;
+  if (s.total !== mine || s.orders[0].items.reduce((t, i) => t + i.cost, 0) !== mine || s.orders[0].items.some((i) => i.cost < 0)) sums2 = false;
+}
+check("1,000 random orders: item costs add up to the person's cost", sums2);
+check("orders I wasn't part of are left out", spending([order], "zed").orders.length === 0);
+const mt = monthText("Nawaz", "December 2026", [{ name: "Lunch", ...spending([order], "n") }]);
+check("the monthly text lists team, order and item", /Total spent: Tk 400/.test(mt) && /Team: Lunch, Tk 400/.test(mt) && /2026-11-16  X: Tk 400/.test(mt) && /=A: Tk 400/.test(mt), mt);
 process.exitCode = failed() ? 1 : 0;

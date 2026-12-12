@@ -1,7 +1,7 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -12,7 +12,7 @@ const PAGE = 200;
 const VIEWS = ["profile", "find", "new", "site"];
 const viewFromHash = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
 const blank = () => ({
-  user: null, profile: undefined, isSite: false, teams: null, docs: {}, request: null, invite: null, summaries: {}, view: viewFromHash(),
+  user: null, profile: undefined, isSite: false, teams: null, docs: {}, request: null, invite: null, summaries: {}, month: "", monthData: {}, view: viewFromHash(),
   directory: null, joinBy: {},
   teamId: "", team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null,
   form: null, scan: { busy: false, msg: "" }, site: { teams: [], requests: [], deleted: [] },
@@ -227,7 +227,7 @@ function watchOrders(id, err) {
   stopOrders = data.watchOrders(id, state.max, (o) => {
     delete state.summaries[id];
     state.orders = o.sort((a, b) => (a.date === b.date ? (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0) : a.date < b.date ? 1 : -1));
-    renderOpen(); renderForm(false); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
+    renderOpen(); renderForm(false); renderBest(); renderHistory(); renderPeople(); if (state.view === "profile") renderAccount();
   }, err);
   return () => stopOrders();
 }
@@ -348,7 +348,7 @@ function setView(view) {
   state.view = view;
   ui.confirm = ""; ui.message = ""; ui.note = "";
   delete ui.drafts.nick; delete ui.drafts.bkash;
-  state.summaries = {};
+  state.summaries = {}; state.monthData = {};
   if (view === "find" && state.teams) { state.directory = null; loadDirectory(); }
   renderAll();
   window.scrollTo(0, 0);
@@ -464,9 +464,56 @@ function manageBox({ team: t, members }, myMember) {
     })),
     owner ? null : h("span", { class: "sub", text: "Only the team owner can remove an admin." }));
 }
+/* The signed-in person's own spending, worked out here from their teams' orders. It is never saved anywhere. */
+const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthName = (m) => FULL_MONTHS[Number(m.slice(5)) - 1] + " " + m.slice(0, 4);
+const thisMonth = () => isoDay(new Date()).slice(0, 7);
+function stepMonth(m, by) { const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + by, 1); return isoDay(d).slice(0, 7); }
+async function loadMonth(month) {
+  if (ui.busy["month" + month]) return;
+  ui.busy["month" + month] = true;
+  const user = state.user;
+  let result;
+  try {
+    result = { teams: (await Promise.all(openTeams().map(async (t) => ({ name: teamLabel(t.teamId), ...spending(await data.monthOrders(t.teamId, month), t.memberId) }))))
+      .filter((t) => t.orders.length).sort((a, b) => b.total - a.total) };
+  } catch (e) { result = { error: explain(e) }; }
+  delete ui.busy["month" + month];
+  if (state.user !== user) return;
+  state.monthData[month] = result;
+  if (state.view === "profile") renderAccount();
+}
+function monthCard() {
+  const month = state.month || thisMonth(), d = state.monthData[month];
+  const body = h("div", { class: "body" });
+  const wrap = h("details", { class: "card" }, h("summary", {}, h("h2", { text: "Monthly summary" })), body);
+  wrap.open = !!ui.open.month;
+  wrap.addEventListener("toggle", () => { ui.open.month = wrap.open; if (wrap.open && !d) loadMonth(month); });
+  const go = (by) => { state.month = stepMonth(month, by); renderAccount(); };
+  body.append(h("span", { class: "sub", text: "Only you see this summary. It shows your own cost for each item, after discounts and fees." }),
+    h("div", { class: "monthnav" }, btn("‹", "small", () => go(-1), { id: "month-back", "aria-label": "Previous month" }), h("strong", { "aria-live": "polite", text: monthName(month) }),
+      btn("›", "small", () => go(1), { id: "month-next", "aria-label": "Next month", disabled: month >= thisMonth() })));
+  if (!d) body.append(h("p", { class: "empty", text: "Loading…" }));
+  else if (d.error) body.append(h("p", { class: "empty", text: d.error }), btn("Try again", "small", () => { delete state.monthData[month]; renderAccount(); }));
+  else if (!d.teams.length) body.append(h("p", { class: "empty", text: "You have no orders in " + monthName(month) + "." }));
+  else {
+    const line = (cls, a, b) => h("div", { class: "spend " + cls }, h("span", { text: a }), h("span", { class: "num", text: tk(b) }));
+    body.append(h("div", { class: "stat", style: "flex:0 0 auto" }, h("span", { class: "sub", text: "You spent" }), h("span", { class: "total num", text: tk(d.teams.reduce((s, t) => s + t.total, 0)) })),
+      h("div", { class: "scroller", tabindex: "0", role: "region", "aria-label": "Your spending in " + monthName(month) }, d.teams.map((t) => h("div", { class: "block" }, line("team", t.name, t.total),
+        t.orders.map((o) => h("div", { class: "spendorder" }, line("order", niceDate(o.date) + (o.place ? " · " + o.place : ""), o.cost), o.items.map((it) => line("part", it.name, it.cost))))))),
+      h("div", {}, btn("Download as text", "small", () => saveText(monthText(state.profile.nickname, monthName(month), d.teams), "denapaona-summary-" + month))));
+  }
+  if (state.teams.some((t) => isArchived(t.teamId))) body.append(h("span", { class: "sub", text: "Archived teams aren't included." }));
+  return wrap;
+}
+function saveText(text, name) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })), download: name + ".txt" });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
 function profilePage() {
   return [backBtn(), profileCard(),
     h("div", { class: "card" }, h("h2", { text: "Teams you've joined" }), state.teams.length ? state.teams.map(joinedTeam) : h("p", { class: "empty", text: "You're not in a team yet." })),
+    monthCard(),
     h("div", { class: "card" }, h("h2", { text: "Account" }), h("span", { class: "sub", style: "overflow-wrap:anywhere", text: "Signed in with Google as " + (state.user.email || state.user.displayName) + (state.isSite ? ". You're the site admin." : ".") }),
       h("div", { class: "actions" }, copyBtn("Copy user ID", state.user.uid), btn("Sign out", "small", () => run("signout", signOutUser))))];
 }
@@ -602,9 +649,21 @@ function orderCard(o) {
 function downloadHistory(t, members) {
   run("txt", async () => {
     const text = toText(t.name, await data.allOrders(t.id), (id) => nameIn(members, id), niceDate(isoDay(new Date())), (uid) => whoIn(members, uid));
-    const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })), download: "denapaona-" + (t.name.replace(/[^\w-]+/g, "-") || "team") + "-" + isoDay(new Date()) + ".txt" });
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    saveText(text, "denapaona-" + (t.name.replace(/[^\w-]+/g, "-") || "team") + "-" + isoDay(new Date()));
   });
+}
+function renderBest() {
+  if (!state.team || !state.orders || state.team.archived) return draw("best");
+  const list = bestPlaces(state.orders);
+  const wrap = h("details", { class: "card" }, h("summary", {}, h("h2", { text: "Best restaurants" })), h("div", { class: "body" },
+    list.length ? h("ol", { class: "best" }, list.map((p, i) => h("li", {}, h("span", { class: "rank num", text: String(i + 1) }),
+      h("div", { class: "who" }, h("strong", { text: p.name }), h("small", { text: (p.orders === 1 ? "1 order" : p.orders + " orders") + " · about " + tk(p.each) + " each" })),
+      h("span", { class: "num up", "aria-label": p.up + " up", text: "▲ " + p.up }), h("span", { class: "num down", "aria-label": p.down + " down", text: "▼ " + p.down }))))
+      : h("p", { class: "empty", text: "No votes yet. Use ▲ and ▼ on the orders in History, and the best places will show here." }),
+    state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null));
+  wrap.open = !!ui.open.best;
+  wrap.addEventListener("toggle", () => { ui.open.best = wrap.open; });
+  draw("best", wrap);
 }
 function renderHistory() {
   if (!state.team || !state.orders) return draw("history");
@@ -840,7 +899,7 @@ function renderSite() {
     })) : none("No deleted teams.")))));
 }
 
-function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderHistory(); renderPeople(); renderSite(); }
+function renderAll() { renderAccount(); renderNotice(); renderOpen(); renderForm(); renderBest(); renderHistory(); renderPeople(); renderSite(); }
 
 /* ---------- start ---------- */
 function readHash() {

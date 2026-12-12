@@ -98,6 +98,9 @@ export default async function ({ as, yes, no, env }) {
   await yes("they ask again and are accepted", d.boss.askToJoin(t, "Boss").then(async () => d.sha.acceptJoin(await team("sha"), { id: "boss", name: "Boss" }, await d.sha.teamMembers(t))));
   await yes("sha replaces the invite link", d.sha.newInvite(await team("sha")));
   await yes("the old link is dead", d.naw.openInvite(code).then((i) => must(i === null, "still open")));
+  await yes("a month's orders can be read", d.sha.monthOrders(t, "2026-12").then((l) => must(l.length === 1, l.length)));
+  await yes("another month has none", d.sha.monthOrders(t, "2026-11").then((l) => must(l.length === 0, l.length)));
+  await no("an outsider cannot read a month's orders", makeData(fs, as("eve"), { uid: "eve" }).monthOrders(t, "2026-12"));
   await yes("sha downloads every order", d.sha.allOrders(t).then((l) => must(l.length === 1, l.length)));
   await yes("the site admin archives the team", d.boss.setArchived(await team("sha"), true));
   await yes("an archived team leaves the list", d.naw.listTeams([]).then((l) => must(l.length === 0, JSON.stringify(l))));

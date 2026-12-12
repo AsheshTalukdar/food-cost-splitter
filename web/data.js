@@ -34,6 +34,8 @@ export function makeData(fs, db, user) {
       const [team, members, orders] = await Promise.all([getDoc(at("teams", t)), getDocs(collection(db, "teams", t, "members")), getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc"), limit(max)))]);
       return { team: { id: t, ...team.data() }, members: rows(members), orders: rows(orders) };
     },
+    // `month` is YYYY-MM.
+    monthOrders: async (t, month) => rows(await getDocs(query(collection(db, "teams", t, "orders"), where("date", ">=", month + "-01"), where("date", "<=", month + "-31"), orderBy("date", "desc")))),
     allOrders: async (t) => rows(await getDocs(query(collection(db, "teams", t, "orders"), orderBy("date", "desc")))),
 
     /* ---------- profile ---------- */

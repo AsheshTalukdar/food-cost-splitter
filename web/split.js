@@ -119,6 +119,46 @@ export function cleanOrder(f) {
   return { order: { ...order, final: r.final, transfers: r.transfers, ...(f.scan ? { scan: f.scan } : {}) } };
 }
 
+// Restaurants that have votes, most upvotes first. Orders must be newest first, so the latest spelling is shown.
+export function bestPlaces(orders, max = 10) {
+  const places = new Map();
+  for (const o of orders) {
+    const name = (o.place || "").trim().replace(/\s+/g, " "), r = name && compute(o);
+    if (!r) continue;
+    const key = name.toLowerCase(), v = voteCount(o);
+    if (!places.has(key)) places.set(key, { name, up: 0, down: 0, orders: 0, spent: 0, people: 0 });
+    const p = places.get(key);
+    p.up += v.up; p.down += v.down; p.orders += 1; p.spent += r.final; p.people += r.shares.length;
+  }
+  return [...places.values()].filter((p) => p.up + p.down).map((p) => ({ ...p, each: Math.round(p.spent / p.people) }))
+    .sort((a, b) => b.up - a.up || a.down - b.down || b.orders - a.orders || a.name.localeCompare(b.name)).slice(0, max);
+}
+
+// What one person spent, order by order and item by item. Item costs are after discounts and fees,
+// in whole taka, and always add up to the person's cost for that order.
+export function spending(orders, me) {
+  const list = [];
+  for (const o of orders) {
+    const share = compute(o)?.shares.find((s) => s.id === me);
+    if (!share) continue;
+    const items = o.items.filter((it) => num(it.price) && it.people.includes(me)).map((it) => {
+      const exact = num(it.price) / it.people.length / share.menu * share.cost;
+      return { name: it.name, cost: Math.floor(exact), frac: exact - Math.floor(exact) };
+    });
+    const left = share.cost - items.reduce((s, it) => s + it.cost, 0);
+    [...items].sort((a, b) => b.frac - a.frac).slice(0, left).forEach((it) => { it.cost += 1; });
+    list.push({ date: o.date, place: o.place, cost: share.cost, items: items.map(({ name, cost }) => ({ name, cost })) });
+  }
+  return { total: list.reduce((s, o) => s + o.cost, 0), orders: list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)) };
+}
+// `teams` is [{name, total, orders}] from spending().
+export function monthText(who, month, teams) {
+  const tk = (n) => "Tk " + n.toLocaleString("en-US");
+  return ["DenaPaona monthly summary: " + who, month, "", "Total spent: " + tk(teams.reduce((s, t) => s + t.total, 0)),
+    ...teams.flatMap((t) => ["", "-".repeat(48), "", "Team: " + t.name + ", " + tk(t.total),
+      ...t.orders.flatMap((o) => ["", o.date + (o.place ? "  " + o.place : "") + ": " + tk(o.cost), ...o.items.map((it) => "  " + it.name + ": " + tk(it.cost))])]), ""].join("\r\n");
+}
+
 // The whole history as plain text, newest order first.
 // `whoOf` turns a Google account id into a name, for votes and notes.
 export function toText(team, orders, nameOf, savedOn, whoOf = nameOf) {

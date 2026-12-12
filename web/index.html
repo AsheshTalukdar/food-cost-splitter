@@ -116,6 +116,26 @@ button.vote[aria-pressed="true"]{opacity:1;background:var(--accent-soft);border-
 .notecount:empty{display:none}
 .notecount{font-size:13px}
 .note{display:flex;flex-direction:column;font-size:14px;overflow-wrap:anywhere}
+.best{list-style:none;margin:0;padding:0}
+.best li{display:grid;grid-template-columns:24px minmax(0,1fr) 46px 46px;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.best li:first-child{border-top:0}
+.best .rank{color:var(--muted);font-weight:600}
+.best .who{display:flex;flex-direction:column}
+.best .who small{color:var(--muted);font-size:13px}
+.best .up,.best .down{text-align:right;font-size:14px;font-weight:600}
+.best .up{color:var(--good)}
+.best .down{color:var(--muted)}
+.monthnav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.monthnav button{min-width:44px;min-height:40px;font-size:18px}
+.scroller{max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.scroller .block{flex:0 0 auto}
+.scroller:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.spend{display:flex;justify-content:space-between;gap:12px}
+.spend>span:first-child{min-width:0;overflow-wrap:anywhere}
+.spend.team{font-family:var(--display);font-weight:600}
+.spend.order{font-size:14px;font-weight:600}
+.spend.part{font-size:14px;color:var(--muted);padding-left:12px}
+.spendorder{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:3px}
 section:empty,#notice:empty{display:none}
 #history{display:flex;flex-direction:column;gap:12px}
 .cols{display:flex;flex-direction:column;gap:18px}
@@ -162,6 +182,7 @@ section:empty,#notice:empty{display:none}
     <div class="col">
       <section id="open"></section>
       <section id="form"></section>
+      <section id="best"></section>
       <section id="history"></section>
     </div>
     <div class="col">
