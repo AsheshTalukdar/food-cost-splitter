@@ -5,6 +5,14 @@
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DenaPaona</title>
+<script>
+// Runs before the page is drawn, so a dark page never flashes white. The switch is in app.js.
+(() => {
+  let t = "";
+  try { t = localStorage.getItem("denapaona-theme"); } catch { /* private mode */ }
+  document.documentElement.dataset.theme = t === "dark" || t === "light" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+})();
+</script>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout: one ledger column on phones. On wide screens the team sits beside it. */
@@ -15,14 +23,6 @@
   --display:"Bricolage Grotesque",system-ui,sans-serif;
   --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   color-scheme:light;
-}
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){
-    --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
-    --accent:#8f9cff; --accent-ink:#10142b; --accent-soft:#262d52;
-    --good:#6fd6a0; --good-bg:#173526; --warn:#f1bd62; --warn-bg:#3a2c10; --bad:#ff8a80;
-    color-scheme:dark;
-  }
 }
 :root[data-theme="dark"]{
   --bg:#11151d; --surface:#1a202b; --ink:#e8ecf3; --muted:#9aa5b6; --line:#2e3746;
@@ -155,6 +155,10 @@ button.vote[aria-pressed="true"]{opacity:1;background:var(--accent-soft);border-
 .food .count-n{text-align:right;font-weight:600}
 .fooddetail{margin:0 0 12px 32px;padding:10px 12px;background:var(--bg);border-radius:10px;display:flex;flex-direction:column;gap:4px;font-size:14px}
 .fooddetail strong{margin-top:6px}
+.rise{color:var(--good);font-weight:600}
+.tools{display:flex;gap:6px;flex:0 0 auto}
+button.iconbtn{width:44px;height:44px;padding:0;display:grid;place-items:center;font-size:22px;line-height:1}
+.icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 section:empty,#notice:empty{display:none}
 #history{display:flex;flex-direction:column;gap:12px}
 .cols{display:flex;flex-direction:column;gap:18px}

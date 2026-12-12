@@ -96,6 +96,14 @@ export default async function ({ as, yes, no, env }) {
   await yes("a brand new person asks", d.boss.askToJoin(t, "Boss"));
   await yes("sha declines them", d.sha.dropJoinRequest(t, "boss"));
   await yes("they ask again and are accepted", d.boss.askToJoin(t, "Boss").then(async () => d.sha.acceptJoin(await team("sha"), { id: "boss", name: "Boss" }, await d.sha.teamMembers(t))));
+  await yes("an admin merges two food names", d.sha.mergeFood(t, "তেহারি গরুর", "গরুর তেহারি", "Beef Tehari"));
+  await yes("an admin merges a name with a dot and a space", d.sha.mergeFood(t, "7 up", "7.Up", "Soft drink"));
+  await yes("the team sees both merges", team("naw").then((x) => must(x.foodNames["তেহারি গরুর"].into === "Beef Tehari" && x.foodNames["7 up"].from === "7.Up", JSON.stringify(x.foodNames))));
+  await no("a member cannot merge food names", d.naw.mergeFood(t, "naan", "Naan", "Roti"));
+  await no("a member cannot undo a merge", d.naw.splitFood(t, "7 up"));
+  await no("an outsider cannot merge food names", makeData(fs, as("eve"), { uid: "eve" }).mergeFood(t, "naan", "Naan", "Roti"));
+  await no("merged names must be a map", fs.updateDoc(fs.doc(as("sha"), "teams", t), { foodNames: "x" }));
+  await yes("an admin undoes a merge", d.sha.splitFood(t, "7 up").then(async () => must(Object.keys((await team("sha")).foodNames).length === 1, "still there")));
   await yes("sha replaces the invite link", d.sha.newInvite(await team("sha")));
   await yes("the old link is dead", d.naw.openInvite(code).then((i) => must(i === null, "still open")));
   await yes("a month's orders can be read", d.sha.monthOrders(t, "2026-12").then((l) => must(l.length === 1, l.length)));
@@ -109,6 +117,7 @@ export default async function ({ as, yes, no, env }) {
   await no("a team admin cannot either", d.sha.allOrders(t));
   await no("an archived team's people are hidden", d.naw.teamMembers(t));
   await no("no orders in an archived team", d.sha.addOrder(t, cleanOrder(form).order));
+  await no("an admin cannot merge food names in an archived team", d.sha.mergeFood(t, "naan", "Naan", "Roti"));
   await no("an admin cannot change an archived team's people", d.sha.addPerson(t, "Late"));
   await yes("a member still sees that it's archived", team("naw").then((x) => must(x.archived, "not archived")));
   await yes("a profile can still be saved", d.naw.saveProfile("Nawaz", "", [{ teamId: t, memberId: old.id }]));

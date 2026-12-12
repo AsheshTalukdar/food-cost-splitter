@@ -1,6 +1,6 @@
 // The split used by the Firebase page. No install and no network needed.
 import { check, failed } from "./harness.mjs";
-import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText, votesBy, foodTrends } from "../web/split.js";
+import { compute, debts, balance, cleanOrder, toText, voteCount, bestPlaces, spending, monthText, votesBy, foodTrends, risingFoods, foodKey } from "../web/split.js";
 
 console.log("Split (Firebase page)");
 const total = (r) => r.shares.reduce((s, p) => s + p.cost, 0);
@@ -68,4 +68,17 @@ check("a shared portion counts once for the team and once for each person", ft.p
 check("a favourite is something had more than once", ft.favourites.map((f) => f.id + f.name + f.count).sort().join() === "nBeef Tehari2,sNaan2", ft.favourites);
 check("the time filter leaves older orders out", foodTrends(eaten, "2026-12-01").portions === 4 && foodTrends(eaten, "2027-01-01").portions === 0);
 check("Bangla food names work", foodTrends([meal("2026-12-01", "", ["গরুর তেহারি", 100, "n"], ["তেহারি গরুর", 100, "n"])]).foods[0].count === 2);
+const merge = (...l) => Object.fromEntries(l.map(([from, into]) => [foodKey(from), { from, into }]));
+const mg = foodTrends(eaten, "", 10, merge(["Tehari", "Beef Tehari"]));
+check("a merged name counts as the other food", mg.foods[0].name === "Beef Tehari" && mg.foods[0].count === 4 && mg.foods[0].also.join() === "Tehari" && mg.kinds === 3 && mg.portions === 7, mg.foods[0]);
+check("favourites follow merged names", mg.favourites.some((f) => f.id === "s" && f.name === "Beef Tehari" && f.count === 2), mg.favourites);
+const chain = foodTrends(eaten, "", 10, merge(["Tehari", "Beef Tehari"], ["Beef Tehari", "Naan"]));
+check("a merge of a merge lands on the last name", chain.foods[0].name === "Naan" && chain.foods[0].count === 6, chain.foods[0]);
+check("two names merged into each other don't hang the page", foodTrends(eaten, "", 10, merge(["Tehari", "Naan"], ["Naan", "Tehari"])).portions === 7);
+const many = (date, name, n) => meal(date, "", ...Array.from({ length: n }, () => [name, 100, "n"]));
+const month2 = [many("2026-12-10", "Tandoori", 5), many("2026-12-09", "Naan", 2), many("2026-12-08", "Tehari", 4), many("2026-12-07", "Firni", 3), many("2026-11-05", "Tandoori", 1), many("2026-11-04", "Naan", 1), many("2026-11-03", "Tehari", 3), many("2026-01-01", "Firni", 9)];
+const up = risingFoods(month2, "2026-10-13", "2026-11-13");
+check("rising foods grew by 2 or more and reached 3", up.map((f) => f.name + f.before + f.now).join() === "Tandoori15,Firni03", up);
+check("nothing rises without an earlier month", risingFoods(month2.slice(0, 4), "2026-10-13", "2026-11-13") === null);
+check("rising follows merged names", risingFoods(month2, "2026-10-13", "2026-11-13", merge(["Naan", "Tehari"])).map((f) => f.name + f.before + f.now).join() === "Tandoori15,Firni03,Tehari46");
 process.exitCode = failed() ? 1 : 0;

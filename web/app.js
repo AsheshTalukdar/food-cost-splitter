@@ -1,13 +1,13 @@
 // The page. One `state` object, small renderX() functions, and live data from Firestore.
 import { LOCAL, fs, db, onUser, leave as signOutUser, googleSignIn, testSignIn, askGemini, photosReady } from "./firebase.js";
 import { makeData } from "./data.js";
-import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText, votesBy, foodTrends } from "./split.js";
+import { num, compute, debts, balance, cleanOrder, usesMember, toText, modelName, scanNote, voteCount, notesOf, bestPlaces, spending, monthText, votesBy, foodTrends, risingFoods, foodKey } from "./split.js";
 import { readPhotos, MAX_PHOTOS, READS_PER_DAY } from "./scan.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const METHODS = ["bKash", "Cash", "Bank"];
 const TEAM_KEY = "denapaona-team", INVITE_KEY = "denapaona-invite";
-const PAGE = 200;
+const PAGE = 200, THEME_KEY = "denapaona-theme";
 
 const VIEWS = ["profile", "find", "new", "site"];
 const viewFromHash = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
@@ -19,7 +19,7 @@ const blank = () => ({
 });
 let state = { status: "loading", ...blank() };
 let data = null;
-const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {} };
+const ui = { busy: {}, drafts: {}, confirm: "", message: "", note: "", open: {}, methods: {}, picked: {}, merge: {} };
 let userStops = [], teamStops = [], joinStops = {}, docStops = {};
 
 /* ---------- small helpers ---------- */
@@ -91,6 +91,30 @@ async function copy(text, button, label) {
   setTimeout(() => { button.textContent = label; }, 1800);
 }
 function copyBtn(label, text, cls = "small") { const b = btn(label, cls, () => copy(typeof text === "function" ? text() : text, b, label)); return b; }
+
+/* ---------- light and dark ---------- */
+// index.html sets the first one before anything is drawn. Until someone chooses, it follows their device.
+const isDark = () => document.documentElement.dataset.theme === "dark";
+function setTheme(theme) { document.documentElement.dataset.theme = theme; renderBar(); }
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => { if (!store("", THEME_KEY)) setTheme(e.matches ? "dark" : "light"); });
+window.addEventListener("storage", (e) => { if (e.key === THEME_KEY && e.newValue) setTheme(e.newValue); });
+const ICONS = {
+  moon: ["M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"],
+  sun: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"],
+};
+function icon(name) {
+  const make = (tag, attrs) => { const el = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+  const svg = make("svg", { viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true" });
+  svg.append(...ICONS[name].map((d) => make("path", { d })));
+  return svg;
+}
+// Shows the mode a tap switches to.
+function themeBtn() {
+  const next = isDark() ? "light" : "dark", label = "Switch to " + next + " mode";
+  const b = btn("", "small iconbtn", () => { store("", THEME_KEY, next); setTheme(next); }, { id: "theme", "aria-label": label, title: label });
+  b.append(icon(next === "dark" ? "moon" : "sun"));
+  return b;
+}
 
 /* ---------- people ---------- */
 const ownerOf = (t) => t.owner || t.admins[0];
@@ -205,7 +229,7 @@ function watchJoining(id) {
 function openTeam(id) {
   stopAll(teamStops);
   Object.assign(state, { teamId: id, team: null, members: [], orders: null, max: PAGE, claims: [], myClaim: null, form: null });
-  ui.confirm = "";
+  ui.confirm = ""; ui.merge = {};
   if (!id) return;
   store("", TEAM_KEY, id);
   let watchingClaims = false;
@@ -375,7 +399,7 @@ function renderBar() {
   const item = (text, view, count) => fill(btn("", "item", () => go(view), { "aria-current": state.view === view ? "page" : null }), text, count);
   draw("menu-body",
     h("div", { class: "head" }, h("div", {}, h("strong", { text: state.profile.nickname }), h("div", { class: "sub", style: "overflow-wrap:anywhere", text: state.user.email || "" })),
-      btn("×", "small", () => $("menu").close(), { "aria-label": "Close menu" })),
+      h("div", { class: "tools" }, themeBtn(), btn("×", "small iconbtn", () => $("menu").close(), { "aria-label": "Close menu" }))),
     openTeams().length ? h("span", { class: "sub", text: "Your teams" }) : item("Home", "home"),
     openTeams().map((t) => fill(btn("", "item", () => { if (t.teamId !== state.teamId) openTeam(t.teamId); go("home"); },
       { "aria-current": state.view === "home" && t.teamId === state.teamId ? "page" : null }), teamLabel(t.teamId), waiting(t.teamId))),
@@ -672,12 +696,43 @@ function renderBest() {
   wrap.addEventListener("toggle", () => { ui.open.best = wrap.open; });
   draw("best", wrap);
 }
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
+// Always the last 30 days against the 30 before, whatever time is picked above.
+function risingBox(names) {
+  const from = daysAgo(61), l = state.orders;
+  // When only part of the two months is loaded, the earlier one would look too small.
+  const cut = l.length >= state.max && l[l.length - 1].date > from;
+  const list = cut ? null : risingFoods(l, from, daysAgo(30), names);
+  return [h("h3", { text: "Rising" }),
+    list?.length ? h("div", { class: "rows" }, list.map((f) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: f.name }),
+      h("small", { text: f.now + " in the last 30 days, " + (f.before || "none") + " in the 30 before" })), h("span", { class: "rise num", "aria-label": f.now - f.before + " more", text: "↑ " + (f.now - f.before) }))))
+      : h("p", { class: "empty", text: list ? "No food is clearly more popular than a month ago." : "This compares two months, so it needs orders from 31 to 61 days ago." })];
+}
+// Team admins say which names are the same food. Everyone's Food trends follow it.
+function mergeBox(names) {
+  const merged = Object.entries(names).sort((a, b) => a[1].from.localeCompare(b[1].from));
+  const all = foodTrends(state.orders, "", Infinity, names).foods.sort((a, b) => a.name.localeCompare(b.name));
+  const { from, into } = ui.merge, a = all.find((f) => f.key === from), b = all.find((f) => f.key === into), t = state.teamId, busy = ui.busy.food;
+  const pick = (id, label, value, skip, set) => h("label", { text: label }, (() => {
+    const s = h("select", { id, on: { change: () => { set(s.value); renderFood(); } } }, h("option", { value: "", text: "Choose a food" }),
+      all.filter((f) => f.key !== skip).map((f) => h("option", { value: f.key, text: f.name })));
+    s.value = value || ""; return s;
+  })());
+  const box = h("details", { class: "card inner" }, h("summary", {}, h("h3", { text: "Merge food names" })), h("div", { class: "body" },
+    h("span", { class: "sub", text: "For one food that receipts name differently. This changes only Food trends, not your orders, and you can undo it." }),
+    h("div", { class: "grid" }, pick("merge-from", "Count this", a && from, into, (v) => { ui.merge.from = v; }), pick("merge-into", "As this", b && into, from, (v) => { ui.merge.into = v; })),
+    h("div", {}, btn(busy ? "Saving…" : "Merge", "small primary", () => run("food", () => data.mergeFood(t, a.key, a.name, b.name), () => { ui.merge = {}; }), { id: "merge-go", disabled: !a || !b || a === b || busy })),
+    merged.length ? h("div", { class: "rows" }, merged.map(([key, m]) => h("div", { class: "row" }, h("div", { class: "who" }, h("strong", { text: m.from }), h("small", { text: "counts as " + m.into })),
+      btn("Undo", "small", () => run("food", () => data.splitFood(t, key)), { "aria-label": "Undo merging " + m.from, disabled: busy })))) : null));
+  box.open = !!ui.open.merge;
+  box.addEventListener("toggle", () => { ui.open.merge = box.open; });
+  return box;
+}
 const RANGES = [["30 days", 30], ["3 months", 91], ["All time", 0]];
 function renderFood() {
   if (!state.team || !state.orders || state.team.archived) return draw("food");
-  const range = ui.foodDays ?? 30, from = new Date();
-  from.setDate(from.getDate() - range);
-  const t = foodTrends(state.orders, range ? isoDay(from) : ""), most = t.foods[0]?.count || 1;
+  const range = ui.foodDays ?? 30, names = state.team.foodNames || {};
+  const t = foodTrends(state.orders, range ? daysAgo(range) : "", 10, names), most = t.foods[0]?.count || 1;
   const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : n + " times");
   const tile = (label, value) => h("div", { class: "stat" }, h("span", { class: "sub", text: label }), h("span", { class: "total num", text: value }));
   const food = (f, i) => {
@@ -685,7 +740,7 @@ function renderFood() {
     const d = h("details", { class: "food" }, h("summary", {}, h("span", { class: "rank num", text: String(i + 1) }),
       h("div", { class: "who" }, h("strong", { text: f.name }), h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "bar", style: "width:" + Math.max(3, f.count / most * 100) + "%" })), h("small", { text: who })),
       h("span", { class: "count-n num", "aria-label": f.count + (f.count === 1 ? " portion" : " portions"), text: String(f.count) })),
-    h("div", { class: "fooddetail" }, h("div", { class: "spend" }, h("span", { text: "Average menu price" }), h("span", { class: "num", text: tk(f.each) })),
+    h("div", { class: "fooddetail" }, f.also.length ? h("span", { class: "sub", text: "Also called " + f.also.join(", ") }) : null, h("div", { class: "spend" }, h("span", { text: "Average menu price" }), h("span", { class: "num", text: tk(f.each) })),
       h("strong", { text: "Who had it" }), f.people.map((p) => h("div", { class: "spend" }, h("span", { text: nameOf(p.id) }), h("span", { class: "num", text: times(p.count) }))),
       f.places.length ? [h("strong", { text: "Ordered from" }), ...f.places.map((p) => h("div", { class: "spend" }, h("span", { text: p.name }), h("span", { class: "num", text: times(p.count) })))] : null));
     d.open = ui.open.foodKey === f.key;
@@ -702,6 +757,8 @@ function renderFood() {
         : h("p", { class: "empty", text: "Nobody has had the same food twice in this time." }),
       h("span", { class: "sub", text: "Tap a food for details. Prices are menu prices. A shared portion counts once for each person who had it." })]
       : h("p", { class: "empty", text: state.orders.length ? "No food was ordered in this time. Choose a longer one." : "No orders yet. The foods your team orders most will show here." }),
+    state.orders.length ? risingBox(names) : null,
+    amAdmin() && state.orders.length ? mergeBox(names) : null,
     state.orders.length >= state.max ? h("span", { class: "sub", text: "Based on the latest " + state.max + " orders." }) : null));
   wrap.open = !!ui.open.food;
   wrap.addEventListener("toggle", (e) => { if (e.target === wrap) ui.open.food = wrap.open; });

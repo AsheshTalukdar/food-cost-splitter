@@ -150,6 +150,9 @@ export function makeData(fs, db, user) {
     addAdmins: (t, uids) => updateDoc(at("teams", t), { admins: arrayUnion(...uids) }),
     dropAdmin: (t, who) => updateDoc(at("teams", t), { admins: arrayRemove(who) }),
     setOwner: (t, who) => updateDoc(at("teams", t), { owner: who, admins: arrayUnion(who) }),
+    // Counts one food name as another in Food trends. The orders themselves keep what was typed.
+    mergeFood: (t, key, from, into) => updateDoc(at("teams", t), new FieldPath("foodNames", key), { from, into }),
+    splitFood: (t, key) => updateDoc(at("teams", t), new FieldPath("foodNames", key), deleteField()),
     async newInvite(team) {
       const code = newCode(), b = writeBatch(db);
       b.update(at("teams", team.id), { invite: code });

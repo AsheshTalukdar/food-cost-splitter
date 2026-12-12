@@ -140,11 +140,12 @@ export function bestPlaces(orders, max = 10) {
 }
 
 // "Beef Tehari", "beef tehari" and "Tehari (Beef)" are the same food. "Tehari" is not, so it stays apart.
-const foodKey = (name) => String(name || "").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).sort().join(" ");
+export const foodKey = (name) => String(name || "").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).sort().join(" ");
 // What a team eats. Each item row is one portion. Someone sharing a portion counts as having it once,
 // so people's counts can add up to more than the portions. `since` is a date, or "" for everything.
 // Orders must be newest first, so the latest spelling is shown.
-export function foodTrends(orders, since = "", max = 10) {
+// `names` is the team's merged names: {key: {from, into}} counts the food `from` as the food `into`.
+export function foodTrends(orders, since = "", max = 10, names = {}) {
   const foods = new Map(), eaters = new Map();
   let portions = 0, spent = 0;
   const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
@@ -152,11 +153,15 @@ export function foodTrends(orders, since = "", max = 10) {
   for (const o of orders) {
     if (o.date < since) continue;
     for (const it of o.items || []) {
-      const key = foodKey(it.name), price = num(it.price);
+      const own = foodKey(it.name), price = num(it.price), seen = new Set();
+      let key = own, name = it.name;
+      // A merged food may itself have been merged into another. `seen` stops a loop.
+      while (names[key]?.into && !seen.has(key)) { seen.add(key); name = names[key].into; key = foodKey(name); }
       // "Item" is what the form saves when no name was typed.
-      if (!key || key === "item" || !price || !(it.people || []).length) continue;
-      if (!foods.has(key)) foods.set(key, { key, name: it.name.trim(), count: 0, spent: 0, people: new Map(), places: new Map() });
+      if (!key || own === "item" || !price || !(it.people || []).length) continue;
+      if (!foods.has(key)) foods.set(key, { key, name: name.trim(), count: 0, spent: 0, also: new Map(), people: new Map(), places: new Map() });
       const f = foods.get(key);
+      if (own !== key && !f.also.has(own)) f.also.set(own, it.name.trim());
       f.count += 1; f.spent += price; portions += 1; spent += price;
       if (o.place) add(f.places, o.place.trim());
       for (const id of new Set(it.people)) {
@@ -170,11 +175,21 @@ export function foodTrends(orders, since = "", max = 10) {
   const order = new Map(all.map((f, i) => [f.key, i]));
   return {
     portions, kinds: all.length, each: portions ? Math.round(spent / portions) : 0,
-    foods: all.slice(0, max).map((f) => ({ key: f.key, name: f.name, count: f.count, each: Math.round(f.spent / f.count), people: ranked(f.people, "id"), places: ranked(f.places, "name") })),
+    foods: all.slice(0, max).map((f) => ({ key: f.key, name: f.name, count: f.count, each: Math.round(f.spent / f.count), also: [...f.also.values()], people: ranked(f.people, "id"), places: ranked(f.places, "name") })),
     // Having something once doesn't make it a favourite.
     favourites: [...eaters].map(([id, m]) => { const [key, count] = [...m].sort((a, b) => b[1] - a[1] || order.get(a[0]) - order.get(b[0]))[0]; return { id, name: foods.get(key).name, count }; })
       .filter((f) => f.count > 1).sort((a, b) => b.count - a.count),
   };
+}
+
+// Foods ordered clearly more since `mid` than between `from` and `mid`. Small numbers jump around,
+// so a food needs 3 portions and at least 2 more than before. null means there's nothing earlier to compare with.
+export function risingFoods(orders, from, mid, names = {}, max = 5) {
+  const before = foodTrends(orders.filter((o) => o.date < mid), from, Infinity, names);
+  if (!before.portions) return null;
+  const was = new Map(before.foods.map((f) => [f.key, f.count]));
+  return foodTrends(orders, mid, Infinity, names).foods.map((f) => ({ key: f.key, name: f.name, now: f.count, before: was.get(f.key) || 0 }))
+    .filter((f) => f.now >= 3 && f.now - f.before >= 2).sort((a, b) => (b.now - b.before) - (a.now - a.before) || b.now - a.now).slice(0, max);
 }
 
 // What one person spent, order by order and item by item. Item costs are after discounts and fees,

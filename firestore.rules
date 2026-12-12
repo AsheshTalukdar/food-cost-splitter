@@ -8,6 +8,7 @@ rules_version = '2';
 // directory/{t}                 {name}   team names any signed-in person can see, so they can ask to join
 // deletedTeams/{t}              {name, deletedAt}   all that's left of a team that was deleted for good
 // teams/{t}                     {name, invite, admins:[uid], owner, archived, askBack:{status, name}, deleting, createdAt}
+//   foodNames: {key: {from, into}}   foods a team admin counts as one in Food trends
 //   Archived: people in the team can read this document and nothing else in the team.
 //   askBack: a team admin asked the site admin to unarchive. status is pending or declined.
 //   deleting: set once and never taken back. The site admin's page then removes everything in the team.
@@ -109,7 +110,8 @@ service cloud.firestore {
         let d = request.resource.data;
         return text(d.name, 1, 30) && text(d.invite, 20, 80) && d.archived is bool
           && d.admins is list && d.admins.size() >= 1 && d.admins.size() <= 60
-          && ownerOf(d) in d.admins;
+          && ownerOf(d) in d.admins
+          && d.get('foodNames', {}) is map && d.get('foodNames', {}).size() <= 200;
       }
       function ownerOf(d) { return d.get('owner', d.admins[0]); }
       // Any admin can add admins or step down. Only the owner can take the role from someone else, or hand over the team.
@@ -128,7 +130,7 @@ service cloud.firestore {
         return a.keys().hasOnly(['status', 'name']) && a.status == 'pending' && text(a.name, 1, 30);
       }
       allow update: if validTeam() && resource.data.get('deleting', false) == false && (
-        (isTeamAdmin(t) && resource.data.archived == false && changed().hasOnly(['name', 'invite', 'admins', 'owner']) && fairAdminChange())
+        (isTeamAdmin(t) && resource.data.archived == false && changed().hasOnly(['name', 'invite', 'admins', 'owner', 'foodNames']) && fairAdminChange())
         || (isTeamAdmin(t) && resource.data.archived == true && changed().hasOnly(['askBack']) && validAsk())
         || (isSiteAdmin() && changed().hasOnly(['admins', 'owner', 'archived', 'askBack']))
         || (isSiteAdmin() && changed().hasOnly(['archived', 'deleting'])
