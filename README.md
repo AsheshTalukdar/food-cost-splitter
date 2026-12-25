@@ -1,8 +1,12 @@
-# DenaPaona (Netlify + Gemini)
+# DenaPaona
 
-A self-hosted version of the office food bill splitter. Nobody needs a Claude account, a password or a PIN. One site holds several teams. People join a team from its invite link.
+Split food bills in a group: read a receipt from a photo and see who owes whom.
 
-> **Moving to Firebase.** A new version with Google sign-in is in `web/`, and isn't live yet. To try it on your computer, run `npm run dev` and open http://localhost:5050. Everything below describes the current Netlify version.
+**Open it: https://denapaona-app-0.web.app/**
+
+Nobody needs a Claude account, a password or a PIN. One site holds several teams. People join a team from its invite link.
+
+> **Now on Firebase.** The live version uses Google sign-in, and its code is in `web/`. To try it on your computer, run `npm run dev` and open http://localhost:5050. Everything below describes the earlier version, which runs on Netlify with Gemini.
 
 ## What is in this folder
 
